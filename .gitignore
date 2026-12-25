@@ -1,0 +1,24 @@
+# 打包产物（用 PyInstaller 重新打包生成，不入库）
+*.exe
+_internal/
+dist/
+build/
+*.spec
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+.ruff_cache/
+
+# 临时与系统文件
+*.log
+*.tmp
+Thumbs.db
+desktop.ini
+
+# 运行期生成
+logs/
+
+# 说明：config.json 入库，每次提交同步提交，调阈值、改冷却都能追溯
+# templates/ 里的 png 入库，换模板同样有历史可查
+# OCR 模型 models/ 入库，保证新目录自包含
