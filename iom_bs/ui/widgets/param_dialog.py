@@ -363,7 +363,7 @@ class ScriptParamDialog(_BaseDialog):
         self._add_check("refuel", "自动加燃料")
 
     def _build_lootbug(self):
-        self._add_spin("drift_threshold", "漂移阈值（像素）", 20, 600, " px", 5)
+        self._add_spin("drift_threshold", "漂移阈值（计数）", 20, 600, "", 5)
 
     def _build_bomb(self):
         self.setMinimumWidth(660)
@@ -412,7 +412,7 @@ class ScriptParamDialog(_BaseDialog):
         row.addWidget(QLabel("拾取模式", self))
         row.addStretch(1)
         combo = QComboBox(self)
-        current = self._item.get("pick_mode") or EVENT_MODES[0]
+        current = self._item.get("pick_mode") or "resource_gift"
         for mode in EVENT_MODES:
             combo.addItem(EVENT_MODE_LABELS.get(mode, mode), mode)
         idx = combo.findData(current)

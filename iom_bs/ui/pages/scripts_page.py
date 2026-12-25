@@ -25,7 +25,7 @@ _SIDE_MIN_W = 900
 
 DESCRIPTIONS = {
     "Card": "抽卡牌",
-    "Store": "商店购买",
+    "Store": "免费礼包领取",
     "Lootbug": "清理 Lootbug",
     "Founder&Lootfrog": "网格点击",
     "Bomb": "按队列投弹",

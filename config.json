@@ -19,7 +19,7 @@
       1.03
     ]
   },
-  "auto_start": false,
+  "auto_start": true,
   "window": {
     "pos": [
       439,
@@ -36,17 +36,17 @@
   },
   "scripts": {
     "main_order": [
-      "Card",
-      "Store",
-      "Lootbug",
       "Founder&Lootfrog",
+      "Card",
+      "Lootbug",
       "Bomb",
+      "Store",
       "Drone"
     ],
     "gap_order": [
+      "Arcanist",
       "Obelisk",
-      "Event",
-      "Arcanist"
+      "Event"
     ],
     "items": {
       "Card": {
@@ -87,7 +87,7 @@
       },
       "Event": {
         "enabled": true,
-        "pick_mode": "resource_gift",
+        "pick_mode": "gift",
         "gift_quiet_minutes": 90
       },
       "Arcanist": {

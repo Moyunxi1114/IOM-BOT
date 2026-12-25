@@ -16,7 +16,7 @@ if __package__ in (None, ""):
 import ctypes
 import time
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
@@ -34,6 +34,8 @@ from .ui.tray import Tray
 
 IPC_NAME = "IOM-BOT.ShowWindow"
 SINGLE_MUTEX_NAME = "IOM-BOT.SingleInstance"
+CTL_COMMANDS = ("pause", "resume", "status")
+CTL_RESULT_FILE = "ctl-result.txt"
 AUTO_START_DELAY_MS = 3000      # 打开满 3 秒后自动开始挂机
 LOG_PUMP_MS = 33                # 日志合批投递（约 30fps）
 STATUS_POLL_MS = 400            # 快照轮询间隔
@@ -41,15 +43,34 @@ STATUS_POLL_MS = 400            # 快照轮询间隔
 _SINGLE_MUTEX = None
 
 
-def _notify_existing():
-    """通知已经在跑的实例把窗口叫到前台。"""
+def _send_control(command: str) -> tuple[bool, str]:
+    """向已运行实例发控制命令；返回 (是否送达, 回复文本)。"""
     sock = QLocalSocket()
     sock.connectToServer(IPC_NAME)
-    if sock.waitForConnected(500):
-        sock.write(b"show")
-        sock.flush()
-        sock.waitForBytesWritten(500)
+    if not sock.waitForConnected(500):
+        return False, ""
+    sock.write(command.encode("utf-8"))
+    sock.flush()
+    sock.waitForBytesWritten(500)
+    if command == "show":
         sock.disconnectFromServer()
+        return True, ""
+    data = b""
+    deadline = time.monotonic() + 1.5
+    while not data.endswith(b"\n"):
+        left = int((deadline - time.monotonic()) * 1000)
+        if left <= 0:
+            break
+        if not sock.waitForReadyRead(left):
+            break
+        data += bytes(sock.readAll())
+    sock.disconnectFromServer()
+    return True, data.decode("utf-8", "replace").strip()
+
+
+def _notify_existing():
+    """通知已经在跑的实例把窗口叫到前台。"""
+    _send_control("show")
 
 
 def _single_instance_guard() -> bool:
@@ -68,21 +89,27 @@ def _single_instance_guard() -> bool:
         return True
 
 
-def _start_show_server(show_callback) -> QLocalServer:
+def _start_show_server(control) -> QLocalServer:
+    """本地控制通道：show / pause / resume / status，非 show 命令回一行状态文本。"""
     QLocalServer.removeServer(IPC_NAME)
     server = QLocalServer()
+    server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
     server.listen(IPC_NAME)
 
     def _on_conn():
         while server.hasPendingConnections():
             conn = server.nextPendingConnection()
             try:
-                conn.waitForReadyRead(200)
-                conn.readAll()
+                conn.waitForReadyRead(500)
+                command = bytes(conn.readAll()).decode("utf-8", "replace").strip()
+                reply = control(command)
+                if reply:
+                    conn.write((reply + "\n").encode("utf-8"))
+                    conn.flush()
+                    conn.waitForBytesWritten(500)
                 conn.disconnectFromServer()
             except Exception:
                 pass
-            show_callback()
 
     server.newConnection.connect(_on_conn)
     return server
@@ -146,7 +173,7 @@ class _MainApp:
         self.tray.show()
         self.tray.show_requested.connect(self.show_window)
         self.tray.quit_requested.connect(self.quit_app)
-        self._show_server = _start_show_server(self.show_window)
+        self._show_server = _start_show_server(self._on_control)
 
         pos = cfg.window.pos
         if isinstance(pos, (list, tuple)) and len(pos) == 2:
@@ -183,6 +210,35 @@ class _MainApp:
     def hide_to_tray(self):
         self.window.hide()
         self.tray.notify_hidden()
+
+    # ------------------------------------------------------------ 本地控制通道
+
+    def _ctl_state(self) -> str:
+        """与控制通道回复/界面状态同口径的引擎状态文本。"""
+        engine = self.engine
+        if engine is None:
+            snap = self._last_snap
+            return "error" if (snap.phase == "error" or snap.last_error) else "stopped"
+        if not engine.is_alive():
+            return "stopped"
+        if self._stopping:
+            return "stopping"
+        return "paused" if engine.paused else "running"
+
+    def _on_control(self, command: str) -> str:
+        """本地 IPC 命令分发（--ctl）：show / pause / resume / status。"""
+        if command == "show":
+            self.show_window()
+            return ""
+        if command == "pause":
+            self.pause_engine()
+            return self._ctl_state()
+        if command == "resume":
+            self.resume_engine()
+            return self._ctl_state()
+        if command == "status":
+            return self._ctl_state()
+        return ""
 
     # ------------------------------------------------------------ 引擎控制
 
@@ -340,7 +396,34 @@ class _MainApp:
         self.qapp.quit()
 
 
+def _run_ctl(command: str) -> int:
+    """命令行控制客户端：--ctl pause|resume|status；回复写 logs\\ctl-result.txt。"""
+    if command not in CTL_COMMANDS:
+        return 2
+    _core = QCoreApplication(sys.argv[:1])
+    ok, reply = _send_control(command)
+    if not ok:
+        reply = "IOM-BOT 未在运行"
+    elif not reply:
+        reply = "IOM-BOT 无响应"
+    try:
+        os.makedirs(LOGS_DIR, exist_ok=True)
+        with open(os.path.join(LOGS_DIR, CTL_RESULT_FILE), "w", encoding="utf-8") as fp:
+            fp.write(reply + "\n")
+    except OSError:
+        pass
+    if sys.stdout is not None:
+        print(reply)
+    return 0 if ok and reply != "IOM-BOT 无响应" else 1
+
+
 def main() -> int:
+    argv = sys.argv[1:]
+    if "--ctl" in argv:
+        idx = argv.index("--ctl")
+        command = argv[idx + 1].strip().lower() if idx + 1 < len(argv) else ""
+        return _run_ctl(command)
+
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName(APP_NAME)
