@@ -33,6 +33,7 @@ DESCRIPTIONS = {
     "Obelisk": "长按方尖碑",
     "Event": "活动礼包拾取",
     "Arcanist": "奥术师资源切换",
+    "Codes": "Wiki 兑换码",
 }
 
 _STATE_TEXT = {

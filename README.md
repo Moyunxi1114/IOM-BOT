@@ -3,7 +3,7 @@
 Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStacks 模拟器）。截屏、点击、滑动全部走 `adb`，不占用电脑键鼠，模拟器最小化或放后台也能跑。
 
 - 当前版本：**v1.00**（IOM-BOT，独立工程 `F:\IOM-BS-BOT`；旧版助手 v1.31 不互通）。
-- 技术栈：Python 3.14 + PySide6（浅樱粉侧栏）+ OpenCV 模板匹配 + RapidOCRLite + QSystemTrayIcon；PyInstaller 目录版（`--onedir`）打包为 `IOM-BOT.exe`。
+- 技术栈：Python 3.14 + PySide6（浅樱粉侧栏）+ OpenCV 模板匹配 + RapidOCRLite + curl_cffi（Codes 抓取 Wiki）+ QSystemTrayIcon；PyInstaller 目录版（`--onedir`）打包为 `IOM-BOT.exe`。
 
 ![方案 B · 运行日志页](docs/preview.png)
 
@@ -20,6 +20,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 | 间隔 | Obelisk | 方尖碑长按（⚙ 长按时长 / 固定冷却；仅间隔，不参与挂机） |
 | 间隔 | Event | 活动礼包拾取（⚙ 拾取模式 + gift 沉寂时间 1–1440 分钟） |
 | 间隔 | Arcanist | 奥术师资源切换（无参数） |
+| 间隔 | Codes | Wiki 兑换码自动兑换（⚙ 检查间隔 1–24 小时，默认 6；首次全量试兑 Wiki Reward Codes，之后每轮抓新码进游戏输入；状态存 `logs\codes-state.json`） |
 
 - 循环：只保留 **无限循环 + 执行间隔**（间隔分钟/秒在脚本配置页「执行间隔 ⚙」改）；取消重复次数/持续时长。
 - 界面：无边框主窗 + 三页导航（运行日志 / 脚本配置 / 设置）+ 当前日志/历史日志 + 底部状态条 + 右栏卡片；无任何全局快捷键。
@@ -34,7 +35,7 @@ F:\IOM-BS-BOT\
   IOM-BOT.exe、_internal\        打包产物（不入库，PyInstaller 生成）
   LICENSE、config.json
   README.md、使用说明.md、AGENTS.md
-  iom_bs\                        源码包（__main__、config、contracts、logbus、device、vision、ocr、card_text、app）
+  iom_bs\                        源码包（__main__、config、contracts、logbus、device、vision、ocr、card_text、codes、app）
     assets\                      app.ico（窗口/托盘图标）、chevron_down.svg（下拉框箭头）
     engine\                      scheduler（Engine 调度线程）、state、recovery、recognizers\、scripts\
     ui\                          theme、main_window、tray、log_model、pages\、widgets\
@@ -43,7 +44,7 @@ F:\IOM-BS-BOT\
   tools\pack_entry.py            打包入口（PyInstaller 用；源码运行用 python -m iom_bs）
   tools\旧残留盘点.py             只读残留盘点
   docs\                          技术说明、使用说明不在 docs（在根目录）；docs 下为 UI元素表、截图与界面参考
-  logs\                          运行期生成（run-YYYYMMDD.log、card-shots、config-backup、freeze-dump、crash.log）
+  logs\                          运行期生成（run-YYYYMMDD.log、card-shots、config-backup、freeze-dump、crash.log、codes-state.json）
 ```
 
 ## 运行与打包

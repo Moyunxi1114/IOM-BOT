@@ -16,12 +16,12 @@ import cv2
 import numpy as np
 
 from .config import (
-    ARCANIST_ITEM, ITEM_NAMES, TEMPLATE_DIR,
+    ARCANIST_ITEM, CODES_ITEM, ITEM_NAMES, TEMPLATE_DIR,
 )
 
 # 数字/计数/活动 UI 常量
 NO_TEMPLATE_ITEMS = {"Card", "Store", "Lootbug", "Founder&Lootfrog", "Bomb",
-                     "Obelisk", "Event", "Arcanist"}
+                     "Obelisk", "Event", "Arcanist", CODES_ITEM}
 SUPPORTED_EXT = (".png", ".jpg", ".jpeg", ".bmp")
 
 # ---------------------------------------------------------------- 固定几何（v1 config.items 同形）
@@ -132,6 +132,7 @@ def _fixed_geometry():
             "stop_after": False,
         },
         ARCANIST_ITEM: {"action": "essence_balance", "cooldown": 0.0},
+        CODES_ITEM: {"action": "codes_redeem", "cooldown": 0.0},
     }
 
 
@@ -173,6 +174,9 @@ def build_geometry(cfg):
     pick = str(event.get("pick_mode") or "resource_gift")
     items["Event"]["mode"] = _PICK_MODE_TO_ENGINE.get(pick, "resource_gift")
     items["Event"]["gift_rest_minutes"] = int(event.get("gift_quiet_minutes", 90))
+    codes = scripts.get(CODES_ITEM) or {}
+    items[CODES_ITEM]["interval_hours"] = int(
+        codes.get("interval_hours", 6) or 6)
     return {"items": items}
 
 
@@ -715,3 +719,38 @@ ESSENCE_NAMES = ("Soft", "Dense", "Jagged", "Necrotic", "Chromatic")
 ESSENCE_BATTLE_WAIT_RATIO = 0.30      # 剩余血量低于该比例才等战斗结束
 ESSENCE_BATTLE_WAIT_TIMEOUT = 120.0   # 等待战斗结束上限（秒）
 ESSENCE_BATTLE_POLL = 0.4             # 等待时截帧轮询间隔（秒）
+
+# Codes 脚本（Options → Codes 兑换面板）固定坐标与阈值（基准 1080×1920，见 docs/UI元素表.md 4.20）
+CODES_MENU_POS = (539, 1816)
+CODES_OPTIONS_POS = (480, 1437)
+CODES_LINK_POS = (539, 1611)
+CODES_ENTRY_BOX = (472, 1562, 608, 1656)       # x1, y1, x2, y2：Options 底部 Codes 入口
+CODES_ENTRY_RED_MIN = 0.50                     # 常态红/面板打开橙都算入口存在
+CODES_PANEL_BOX = (90, 600, 990, 990)          # 主面板判定框
+CODES_PANEL_GRAY_MIN = 0.50
+CODES_ECHO_Y = (640, 720)                      # 输入回显盒所在横向带
+CODES_ECHO_WHITE_MIN = 120                     # 白字像素低于此值算空态（空框 `> <` 约 72）
+CODES_MSG_ZONE = (150, 645, 940, 760)          # 提示行黄字检测区（避开 Options 页左侧黄块）
+CODES_YELLOW_MIN_PIXELS = 25
+CODES_CLEAR_POS = (939, 972)
+CODES_SUBMIT_POS = (539, 1126)
+CODES_SUBMIT_BOX = (454, 1090, 626, 1164)      # Submit 按钮框
+CODES_SUBMIT_READY_MIN = 0.40                  # 常态红占比上限阈值（实测 0.93）
+CODES_SUBMIT_COOLDOWN_MAX = 0.15               # 冷却暗红占比上限（实测 0.004）
+CODES_KEYS = {
+    "Q": (133, 796), "W": (223, 796), "E": (313, 796), "R": (403, 796),
+    "T": (493, 796), "Y": (583, 796), "U": (673, 796), "I": (763, 796),
+    "O": (853, 796), "P": (943, 796),
+    "A": (155, 884), "S": (245, 884), "D": (335, 884), "F": (425, 884),
+    "G": (515, 884), "H": (605, 884), "J": (695, 884), "K": (785, 884),
+    "L": (875, 884),
+    "Z": (187, 972), "X": (277, 972), "C": (367, 972), "V": (457, 972),
+    "B": (547, 972), "N": (637, 972), "M": (727, 972),
+}
+CODES_TAP_WAIT = 0.25                          # 键帽逐字点击间隔（秒）
+CODES_TAP_WAIT_SLOW = 0.35                     # 回显不符重打时的慢速间隔
+CODES_MENU_WAIT = 0.8                          # 底部菜单展开
+CODES_PAGE_WAIT = 0.9                          # Options 页 / Codes 面板切换
+CODES_SUBMIT_POLL = 0.35                       # Submit 后轮询提示间隔
+CODES_SUBMIT_TIMEOUT = 7.0                     # 等提示文案上限（秒）
+CODES_RESET_TIMEOUT = 6.0                      # 等提示自动清空/按钮恢复上限

@@ -14,9 +14,10 @@ import time
 import traceback
 from functools import partial
 
+from ..codes import format_clock, load_codes_state
 from ..config import (
-    ARCANIST_ITEM, CARD_SHOT_DIR, EVENT_ITEM, ITEM_NAMES,
-    normalize_script_partition,
+    ARCANIST_ITEM, CARD_SHOT_DIR, CODES_INTERVAL_MAX_HOURS, CODES_ITEM,
+    CODES_STATE_PATH, EVENT_ITEM, ITEM_NAMES, normalize_script_partition,
 )
 from ..contracts import (
     CommandKind, DeviceOptions, EngineCallbacks, EngineCommand, RunSnapshot,
@@ -31,9 +32,10 @@ from ..vision import (
 from .recognizers import Recognizer
 from .recovery import Recovery
 from .scripts import (
-    ArcanistScriptMixin, BombScriptMixin, CardScriptMixin, DroneScriptMixin,
-    EventScriptMixin, FounderLootfrogScriptMixin, LootbugScriptMixin,
-    ObeliskScriptMixin, SequenceScriptMixin, StoreScriptMixin,
+    ArcanistScriptMixin, BombScriptMixin, CardScriptMixin, CodesScriptMixin,
+    DroneScriptMixin, EventScriptMixin, FounderLootfrogScriptMixin,
+    LootbugScriptMixin, ObeliskScriptMixin, SequenceScriptMixin,
+    StoreScriptMixin,
 )
 from .scripts.event import (
     EVENT_GIFT_CHECK_INTERVAL, GapReason, event_mode, gift_rest_minutes,
@@ -69,6 +71,7 @@ def template_status() -> TemplateStatus:
 class Engine(
     EventScriptMixin,
     ArcanistScriptMixin,
+    CodesScriptMixin,
     BombScriptMixin,
     FounderLootfrogScriptMixin,
     CardScriptMixin,
@@ -110,6 +113,8 @@ class Engine(
             config.get("order") or [], config.get("gap_order") or [])
         # Obelisk 统一固定冷却到期时间；主流程不检查，间隔调度检查
         self._obelisk_ready_at = 0.0
+        # Codes 到点检查闸门时间；启动时从状态文件 next_check_at 恢复，重启不重置
+        self._codes_ready_at = 0.0
         # gift 模式拾取成功后的沉寂截止时间；每次开始运行（新 Engine）清零
         self._gift_ready_at = 0.0
         self._cur_name = None
@@ -502,7 +507,7 @@ class Engine(
             item = dict(self._cfg.get("items", {}).get(name, {}) or {})
         action = str(item.get("action", "")).lower()
         if action in ("grid_click", "bomb_grid", "event_farm",
-                      "clear_card_popups", "essence_balance"):
+                      "clear_card_popups", "essence_balance", "codes_redeem"):
             return True
         return (templates.get(item.get("trigger") or name) is not None
                 or bool(item.get("trigger_pos")))
@@ -793,6 +798,8 @@ class Engine(
                 continue
             if n == "Obelisk" and now < self._obelisk_ready_at:
                 continue
+            if n == CODES_ITEM and now < self._codes_ready_at:
+                continue
             candidates.append(n)
         return candidates, profile
 
@@ -986,10 +993,24 @@ class Engine(
         return self._finish_gap_cycle(event_ran, event_total)
 
     # ---------- 启动准备 ----------
+    def _restore_codes_gate(self):
+        """启动时按状态文件恢复 Codes 下次检查闸门（重启不重置间隔）。"""
+        self._codes_ready_at = 0.0
+        state, ok = load_codes_state(CODES_STATE_PATH)
+        if not ok:
+            return
+        remain = float(state.get("next_check_at") or 0.0) - time.time()
+        remain = min(remain, CODES_INTERVAL_MAX_HOURS * 3600.0)
+        if remain > 0:
+            self._codes_ready_at = time.monotonic() + remain
+            self._log("Codes 距离下次检查还有 %.0f 分钟（%s）"
+                      % (remain / 60.0, format_clock(state["next_check_at"])))
+
     def _prepare_run(self):
         """启动前准备：加载模板、连接 ADB、校准分辨率并拉起游戏；失败返回 None。"""
         self._log("识别引擎已启动（ADB 模式）")
         self._restore_gift_rest()
+        self._restore_codes_gate()
         templates, missing = load_templates()
         self._templates = templates
         self._prepared_templates = prepare_templates(templates)
@@ -1311,7 +1332,8 @@ class Engine(
         trigger = templates.get(item.get("trigger") or name)
         trigger_pos = item.get("trigger_pos")
         if (action not in ("grid_click", "bomb_grid", "event_farm",
-                           "clear_card_popups", "essence_balance")
+                           "clear_card_popups", "essence_balance",
+                           "codes_redeem")
                 and trigger is None and not trigger_pos):
             return None, {"status": "not_ready", "attempted": False}
 
@@ -1339,6 +1361,8 @@ class Engine(
             return self._run_grid_action(name, item, last_run, done)
         if action == "essence_balance":
             return self._run_arcanist_action(name, item, last_run, done)
+        if action == "codes_redeem":
+            return self._run_codes_action(name, item, last_run, done)
         return None
 
     def _locate_action_target(self, name, item, frame, trigger_pos, threshold):

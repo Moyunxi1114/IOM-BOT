@@ -45,17 +45,23 @@ LOGS_DIR = os.path.join(BASE_DIR, "logs")
 CARD_SHOT_DIR = os.path.join(LOGS_DIR, "card-shots")
 CONFIG_BACKUP_DIR = os.path.join(LOGS_DIR, "config-backup")
 FREEZE_DUMP_DIR = os.path.join(LOGS_DIR, "freeze-dump")
+CODES_STATE_PATH = os.path.join(LOGS_DIR, "codes-state.json")
 
 # ---------------------------------------------------------------- 脚本归属常量
 
 # 子项名称固定，不可改名：有模板的子项模板文件名必须与之一致
 ITEM_NAMES = ["Card", "Store", "Lootbug", "Founder&Lootfrog", "Bomb",
-              "Obelisk", "Drone", "Event", "Arcanist"]
+              "Obelisk", "Drone", "Event", "Arcanist", "Codes"]
 EVENT_ITEM = "Event"
 ARCANIST_ITEM = "Arcanist"
+CODES_ITEM = "Codes"
 # 固定分支归属：所有脚本只能在本集合对应的分支内拖动排序（当前版本不再有跨分支脚本）
 MAIN_ONLY_ITEMS = {"Card", "Store", "Lootbug", "Founder&Lootfrog", "Bomb", "Drone"}
-GAP_ONLY_ITEMS = {EVENT_ITEM, ARCANIST_ITEM, "Obelisk"}
+GAP_ONLY_ITEMS = {EVENT_ITEM, ARCANIST_ITEM, "Obelisk", CODES_ITEM}
+# Codes 脚本检查间隔（小时，⚙ 可调）；成功后按间隔等下一轮，异常时按 30 分钟重试
+CODES_INTERVAL_MIN_HOURS = 1
+CODES_INTERVAL_MAX_HOURS = 24
+CODES_INTERVAL_DEFAULT_HOURS = 6
 
 # 炸弹面板 13 种炸弹：名称 -> 面板里的点击坐标（上排 6 个 + 下排 7 个）
 BOMB_CELLS = [
@@ -136,7 +142,7 @@ def default_config() -> dict:
         "loop": {"gap_minutes": 15, "gap_seconds": 0},
         "scripts": {
             "main_order": ["Card", "Store", "Lootbug", "Founder&Lootfrog", "Bomb", "Drone"],
-            "gap_order": ["Obelisk", "Event", "Arcanist"],
+            "gap_order": ["Obelisk", "Event", "Arcanist", "Codes"],
             "items": {
                 "Card": {"enabled": True},
                 "Drone": {"enabled": True, "upgrade": True, "buy_oil": True, "refuel": True},
@@ -151,6 +157,8 @@ def default_config() -> dict:
                 "Event": {"enabled": True, "pick_mode": "resource_gift",
                           "gift_quiet_minutes": 90},
                 "Arcanist": {"enabled": True},
+                "Codes": {"enabled": True,
+                          "interval_hours": CODES_INTERVAL_DEFAULT_HOURS},
             },
         },
     }
@@ -344,6 +352,14 @@ def _merge_items(raw_items, defaults: dict, warnings: list) -> dict:
                 value = user.get("cooldown_seconds")
                 if isinstance(value, (int, float)) and not isinstance(value, bool):
                     out[name][key] = max(0.0, float(value))
+                elif value is not None:
+                    warnings.append("%s 类型不符，已回退默认值" % path)
+                continue
+            if key == "interval_hours":
+                value = user.get("interval_hours")
+                if isinstance(value, int) and not isinstance(value, bool):
+                    out[name][key] = max(CODES_INTERVAL_MIN_HOURS,
+                                         min(CODES_INTERVAL_MAX_HOURS, value))
                 elif value is not None:
                     warnings.append("%s 类型不符，已回退默认值" % path)
                 continue

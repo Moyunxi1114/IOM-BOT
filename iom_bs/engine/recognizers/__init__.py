@@ -6,6 +6,7 @@ from .arcanist import ArcanistRecognizer
 from .base import RecognizerBase
 from .bomb import BombRecognizer
 from .card import CardRecognizer
+from .codes import CodesRecognizer
 from .drone import DroneRecognizer
 from .event import EventRecognizer
 from .lootbug import LootbugRecognizer
@@ -24,5 +25,6 @@ class Recognizer(
     EventRecognizer,
     ObeliskRecognizer,
     BombRecognizer,
+    CodesRecognizer,
 ):
     """挂机引擎使用的识别器总入口（各脚本识别器能力合并）。"""

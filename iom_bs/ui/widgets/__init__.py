@@ -23,6 +23,7 @@ SCRIPT_BADGE_COLORS = {
     "Obelisk": ("#F3E8FF", "#7A52C7"),
     "Event": ("#FFF2DC", "#C77700"),
     "Arcanist": ("#E8E4FF", "#5B54C9"),
+    "Codes": ("#E6F7F1", "#147D64"),
 }
 
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""参数窗：执行间隔、Bomb 队列编辑、Drone/Lootbug/Bomb/Obelisk/Event 参数设置。"""
+"""参数窗：执行间隔、Bomb 队列编辑、Drone/Lootbug/Bomb/Obelisk/Event/Codes 参数设置。"""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from PySide6.QtWidgets import (
 from ...config import BOMB_NAMES, EVENT_MODE_LABELS, EVENT_MODES
 from ..theme import THEME
 
-# 只有这 5 个脚本带 ⚙ 参数窗（与验收清单一致；Store 的 min_fill 仅在 config.json 里改）
-PARAM_SCRIPTS = ("Bomb", "Drone", "Obelisk", "Lootbug", "Event")
+# 只有这 6 个脚本带 ⚙ 参数窗（与验收清单一致；Store 的 min_fill 仅在 config.json 里改）
+PARAM_SCRIPTS = ("Bomb", "Drone", "Obelisk", "Lootbug", "Event", "Codes")
 BOMB_QUEUE_MAX = 30
 INTERVAL_MIN_SECONDS = 5
 
@@ -421,6 +421,9 @@ class ScriptParamDialog(_BaseDialog):
         self._root.addLayout(row)
         self._fields["pick_mode"] = combo
         self._add_spin("gift_quiet_minutes", "gift 沉寂时间（分钟）", 1, 1440, " 分", 5)
+
+    def _build_codes(self):
+        self._add_spin("interval_hours", "检查间隔（小时）", 1, 24, " 小时")
 
     # ---- 写回
 
