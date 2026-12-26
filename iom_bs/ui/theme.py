@@ -232,7 +232,7 @@ def build_qss(t: Theme = THEME) -> str:
     QPushButton#ChipBtn[kind="gift"]:checked {{ background: {t.chip_gift_on}; color: #FFFFFF; }}
     QPushButton#ChipBtn[kind="warn"]:checked {{ background: {t.chip_warn_on}; color: #FFFFFF; }}
 
-    QPlainTextEdit#LogView {{
+    QTextEdit#LogView {{
         background: {t.log_bg}; border: none;
         border-radius: {t.radius_sm}px; padding: 4px;
         font-family: "{t.mono_family}", "{t.font_family}";

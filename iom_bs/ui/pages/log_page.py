@@ -16,10 +16,11 @@ import re
 import time
 
 from PySide6.QtCore import QRect, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QPainter, QPixmap, QTextCharFormat, QTextCursor
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QFontMetricsF, QImage, QPainter, QPixmap,
+                           QTextBlockFormat, QTextCharFormat, QTextCursor, QTextOption)
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
-    QPushButton, QVBoxLayout, QWidget,
+    QComboBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QTextEdit,
+    QVBoxLayout, QWidget,
 )
 
 from ...config import CARD_SHOT_DIR, ITEM_NAMES, LOGS_DIR
@@ -38,7 +39,7 @@ PROMPT_SHOT_CROP = (0, 910, 480, 1090)      # 基准 1080×1920 的裁剪框
 PROMPT_SHOT_SIZE = (228, 86)
 SHOT_POLL_MS = 5000
 HISTORY_POLL_MS = 5000
-_LINE_RE = re.compile(r"^\[(\d{2}:\d{2}:\d{2})\]\s*(.*)$")
+_LINE_RE = re.compile(r"^(\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\])\s?(.*)$")
 _PREFIX_RE = re.compile(r"^(\[[^\]]{1,16}\]|[^\s：:]{1,18}[：:])")
 _SIDE_MIN_W = 900
 
@@ -247,11 +248,15 @@ class LogPage(QWidget):
         self._match_label = QLabel("共 0 行", self)
         self._match_label.setObjectName("Faint")
         log_card.add_title_widget(self._match_label)
-        self._view = QPlainTextEdit(self)
+        self._view = QTextEdit(self)
         self._view.setObjectName("LogView")
         self._view.setReadOnly(True)
-        self._view.setMaximumBlockCount(MAX_LOG_LINES + 50)
-        self._view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self._view.setUndoRedoEnabled(False)
+        self._view.setAcceptRichText(False)
+        self._view.document().setMaximumBlockCount(MAX_LOG_LINES + 50)
+        self._view.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
+        self._view.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self._view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._view.setFont(QFont(THEME.mono_family, 10))
         log_card.add(self._view, 1)
         left.addWidget(log_card, 1)
@@ -384,19 +389,29 @@ class LogPage(QWidget):
             fmt.setFontWeight(QFont.Weight.Bold)
         return fmt
 
-    def _insert_entry(self, entry: LogEntry):
-        cursor = self._view.textCursor()
-        cursor.movePosition(QTextCursor.MoveOperation.End)
+    def _insert_entry(self, entry: LogEntry, cursor: QTextCursor | None = None):
+        if cursor is None:
+            cursor = self._view.textCursor()
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+        line = entry.line
+        m = _LINE_RE.match(line)
+        if m is not None:
+            stamp, text = m.group(1), m.group(2)
+        else:
+            stamp, text = "", line
+        head = "%4d  " % self._line_no + (stamp + "  " if stamp else "")
+        indent = QFontMetricsF(self._view.font()).horizontalAdvance(head)
+        block_fmt = QTextBlockFormat()
+        block_fmt.setLeftMargin(indent)
+        block_fmt.setTextIndent(-indent)
+        cursor.setBlockFormat(block_fmt)
         faint = QTextCharFormat()
         faint.setForeground(QColor(THEME.text_faint))
         cursor.insertText("%4d  " % self._line_no, faint)
         self._line_no += 1
-        line = entry.line
-        m = _LINE_RE.match(line)
-        if m is None:
+        if not stamp:
             cursor.insertText(line + "\n", self._format_for(entry))
             return
-        stamp, text = m.group(1), m.group(2)
         cursor.insertText(stamp, faint)
         cursor.insertText("  ", faint)
         fmt = self._format_for(entry)
@@ -419,19 +434,26 @@ class LogPage(QWidget):
             bar.setValue(bar.maximum())
 
     def _rebuild_view(self):
-        self._view.clear()
-        self._line_no = 1
-        if self._mode == "current":
-            shown = self.model.filtered()
-            total = len(self.model._records)
-            for entry in shown:
-                self._insert_entry(entry)
-            self._set_count(len(shown), total, history=False)
-        else:
-            shown = [e for e in self._history_entries if self.model.matches(e)]
-            for entry in shown:
-                self._insert_entry(entry)
-            self._set_count(len(shown), len(self._history_entries), history=True)
+        self._view.setUpdatesEnabled(False)
+        try:
+            self._view.clear()
+            self._line_no = 1
+            cursor = self._view.textCursor()
+            cursor.beginEditBlock()
+            if self._mode == "current":
+                shown = self.model.filtered()
+                total = len(self.model._records)
+                for entry in shown:
+                    self._insert_entry(entry, cursor)
+                self._set_count(len(shown), total, history=False)
+            else:
+                shown = [e for e in self._history_entries if self.model.matches(e)]
+                for entry in shown:
+                    self._insert_entry(entry, cursor)
+                self._set_count(len(shown), len(self._history_entries), history=True)
+            cursor.endEditBlock()
+        finally:
+            self._view.setUpdatesEnabled(True)
         self._scroll_to_bottom()
 
     def _set_count(self, shown: int, total: int, history: bool):
