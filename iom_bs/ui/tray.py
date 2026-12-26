@@ -32,6 +32,7 @@ class Tray(QObject):
         self._tray.setContextMenu(menu)
         self._tray.setToolTip("IOM-BOT")
         self._tray.activated.connect(self._on_activated)
+        self._tray.messageClicked.connect(self.show_requested)
 
     def show(self):
         if QSystemTrayIcon.isSystemTrayAvailable():
@@ -39,6 +40,11 @@ class Tray(QObject):
 
     def hide(self):
         self._tray.hide()
+
+    def notify(self, text: str, msecs: int = 8000):
+        """托盘气泡通知（暂停超时提醒 / 自动继续预告）。"""
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self._tray.showMessage("IOM-BOT", text, self._icon, msecs)
 
     def notify_hidden(self):
         """首次收进托盘时气泡提示一次。"""

@@ -62,6 +62,10 @@ GAP_ONLY_ITEMS = {EVENT_ITEM, ARCANIST_ITEM, "Obelisk", CODES_ITEM}
 CODES_INTERVAL_MIN_HOURS = 1
 CODES_INTERVAL_MAX_HOURS = 24
 CODES_INTERVAL_DEFAULT_HOURS = 6
+# 暂停超时提醒 / 自动继续（分钟，0 = 关闭对应行为；只在 config.json 改）
+PAUSE_REMIND_DEFAULT_MINUTES = 10
+PAUSE_RESUME_DEFAULT_MINUTES = 10
+PAUSE_MINUTES_MAX = 1440
 
 # 炸弹面板 13 种炸弹：名称 -> 面板里的点击坐标（上排 6 个 + 下排 7 个）
 BOMB_CELLS = [
@@ -138,6 +142,8 @@ def default_config() -> dict:
             "scales": [0.97, 1.0, 1.03],
         },
         "auto_start": False,
+        "pause_remind_minutes": PAUSE_REMIND_DEFAULT_MINUTES,
+        "pause_resume_minutes": PAUSE_RESUME_DEFAULT_MINUTES,
         "window": {"pos": [439, 30], "size": [1340, 0]},
         "loop": {"gap_minutes": 15, "gap_seconds": 0},
         "scripts": {
@@ -205,6 +211,8 @@ class Config:
     version: int = CONFIG_VERSION
     engine: EngineConfig = None
     auto_start: bool = False
+    pause_remind_minutes: int = PAUSE_REMIND_DEFAULT_MINUTES
+    pause_resume_minutes: int = PAUSE_RESUME_DEFAULT_MINUTES
     window: WindowConfig = None
     loop: LoopConfig = None
     scripts: ScriptsConfig = None
@@ -226,6 +234,8 @@ class Config:
                 "scales": [float(s) for s in self.engine.scales],
             },
             "auto_start": bool(self.auto_start),
+            "pause_remind_minutes": int(self.pause_remind_minutes),
+            "pause_resume_minutes": int(self.pause_resume_minutes),
             "window": {"pos": list(self.window.pos), "size": list(self.window.size)},
             "loop": {"gap_minutes": self.loop.gap_minutes,
                      "gap_seconds": self.loop.gap_seconds},
@@ -413,6 +423,12 @@ def config_from_dict(data, warnings: list | None = None) -> Config:
         version=CONFIG_VERSION,
         engine=engine,
         auto_start=_take(data, "auto_start", False, warnings, "auto_start"),
+        pause_remind_minutes=max(0, min(PAUSE_MINUTES_MAX, _take(
+            data, "pause_remind_minutes", defaults["pause_remind_minutes"], warnings,
+            "pause_remind_minutes"))),
+        pause_resume_minutes=max(0, min(PAUSE_MINUTES_MAX, _take(
+            data, "pause_resume_minutes", defaults["pause_resume_minutes"], warnings,
+            "pause_resume_minutes"))),
         window=window,
         loop=loop,
         scripts=scripts,

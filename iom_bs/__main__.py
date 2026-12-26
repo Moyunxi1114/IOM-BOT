@@ -39,6 +39,7 @@ CTL_RESULT_FILE = "ctl-result.txt"
 AUTO_START_DELAY_MS = 3000      # 打开满 3 秒后自动开始挂机
 LOG_PUMP_MS = 33                # 日志合批投递（约 30fps）
 STATUS_POLL_MS = 400            # 快照轮询间隔
+AUTO_RESUME_WARN_SECONDS = 10   # 超时自动继续前先预告 10 秒（给取消机会）
 
 _SINGLE_MUTEX = None
 
@@ -150,6 +151,13 @@ class _MainApp:
         self._last_snap = _idle_snapshot()
         self._bridge = _EngineBridge()
 
+        # 暂停监控：只有界面手动暂停（"user"）参与提醒/自动继续；--ctl 暂停（"ctl"，AI 操作用）不参与
+        self._pause_source = ""
+        self._pause_started = 0.0
+        self._pause_reminded = False
+        self._pause_auto_warned = False
+        self._pause_auto_at = 0.0
+
         self.window = MainWindow(cfg)
         self.window.close_requested.connect(self.quit_app)
         self.window.hide_requested.connect(self.hide_to_tray)
@@ -231,7 +239,7 @@ class _MainApp:
             self.show_window()
             return ""
         if command == "pause":
-            self.pause_engine()
+            self.pause_engine("ctl")
             return self._ctl_state()
         if command == "resume":
             self.resume_engine()
@@ -266,21 +274,67 @@ class _MainApp:
         engine.start()
         self._poll_engine()
 
-    def pause_engine(self):
+    def pause_engine(self, source: str = "user"):
+        """暂停引擎。source="user" 为界面手动暂停（参与提醒/自动继续）；"ctl" 为 AI 控制暂停（不参与）。"""
         if self.engine is not None and self.engine.is_alive():
             self.engine.pause()
+            self._pause_source = source
+            self._pause_started = time.monotonic()
+            self._pause_reminded = False
+            self._pause_auto_warned = False
+            self._pause_auto_at = 0.0
             self._poll_engine()
 
     def resume_engine(self):
         if self.engine is not None and self.engine.is_alive():
             self.engine.resume()
+            self._reset_pause_watch()
             self._poll_engine()
 
     def stop_engine(self):
         if self.engine is not None and self.engine.is_alive():
             self._stopping = True
             self.engine.stop()
+            self._reset_pause_watch()
             self._poll_engine()
+
+    def _reset_pause_watch(self):
+        self._pause_source = ""
+        self._pause_started = 0.0
+        self._pause_reminded = False
+        self._pause_auto_warned = False
+        self._pause_auto_at = 0.0
+
+    def _check_pause_watchdog(self):
+        """用户手动暂停的提醒与超时自动继续；--ctl 暂停（AI 控制）不参与。"""
+        if self._pause_source != "user":
+            return
+        remind_minutes = max(0, int(getattr(self.cfg, "pause_remind_minutes", 10)))
+        resume_minutes = max(0, int(getattr(self.cfg, "pause_resume_minutes", 10)))
+        now = time.monotonic()
+        elapsed = now - self._pause_started
+        if (remind_minutes > 0 and not self._pause_reminded
+                and elapsed >= remind_minutes * 60):
+            self._pause_reminded = True
+            text = "脚本已暂停 %d 分钟。要恢复请打开主窗口点「▶ 继续」" % remind_minutes
+            if resume_minutes > 0:
+                text += "；仍不恢复将在 %d 分钟后自动继续。" % resume_minutes
+            else:
+                text += "。"
+            self.tray.notify(text)
+            self.bus.publish("暂停已满 %d 分钟仍未恢复，已发送提醒" % remind_minutes)
+        if resume_minutes > 0 and not self._pause_auto_warned:
+            total_minutes = remind_minutes + resume_minutes
+            if elapsed >= total_minutes * 60:
+                self._pause_auto_warned = True
+                self._pause_auto_at = now + AUTO_RESUME_WARN_SECONDS
+                self.tray.notify("脚本将在 %d 秒后自动继续（已暂停 %d 分钟）。要取消请打开主窗口点「▶ 继续」或「■ 停止」。"
+                                 % (AUTO_RESUME_WARN_SECONDS, total_minutes))
+                self.bus.publish("暂停已满 %d 分钟，%d 秒后自动继续"
+                                 % (total_minutes, AUTO_RESUME_WARN_SECONDS))
+        if self._pause_auto_warned and now >= self._pause_auto_at:
+            self.resume_engine()
+            self.bus.publish("已自动继续运行（暂停超时）")
 
     def _auto_start_tick(self):
         if self.quitting or self.engine is not None:
@@ -294,6 +348,7 @@ class _MainApp:
         if engine is None:
             snap = self._last_snap
             state = "error" if (snap.phase == "error" or snap.last_error) else "stopped"
+            self._reset_pause_watch()
             self.window.apply_status(snap, self._elapsed, state)
             return
         snap = engine.snapshot()
@@ -313,6 +368,12 @@ class _MainApp:
             self.engine = None
             self._stopping = False
             state = "error" if (snap.last_error or snap.phase == "error") else "stopped"
+        if state == "paused":
+            self._check_pause_watchdog()
+            if self._pause_source == "":
+                state = "running"
+        else:
+            self._reset_pause_watch()
         self.window.apply_status(snap, self._elapsed, state)
 
     def _on_engine_done(self):
