@@ -143,7 +143,10 @@ def classify_message(raw: str) -> str:
     if ("ALREADY CLAIMED" in text or "ALREADY USED" in text
             or "YOU ALREADY CLAIMED" in text or "NO DOUBLE DIPPING" in text
             or "DOUBLE DIPPING" in text or "ONE PACK PER CUSTOMER" in text
-            or "THX AGAIN FOR THE SUPPORT" in text):
+            or "THX AGAIN FOR THE SUPPORT" in text
+            or "YOU ENTER CODES HERE" in text
+            or ("RUNECRAFT" in text and "XP" in text)
+            or "NICE TRY" in text):
         return "already"
     if ("MUST BE A FOUNDER" in text or "REQUIRES FOUNDER" in text
             or "FOUNDER TIER" in text):
