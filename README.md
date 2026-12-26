@@ -2,7 +2,7 @@
 
 Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStacks 模拟器）。截屏、点击、滑动全部走 `adb`，不占用电脑键鼠，模拟器最小化或放后台也能跑。
 
-- 当前版本：**v1.01**（IOM-BOT，独立工程 `F:\IOM-BS-BOT`；旧版助手 v1.31 不互通）。
+- 当前版本：**v1.02**（IOM-BOT，独立工程 `F:\IOM-BS-BOT`；旧版助手 v1.31 不互通）。
 - 技术栈：Python 3.14 + PySide6（浅樱粉侧栏）+ OpenCV 模板匹配 + RapidOCRLite + curl_cffi（Codes 抓取 Wiki）+ QSystemTrayIcon；PyInstaller 目录版（`--onedir`）打包为 `IOM-BOT.exe`。
 
 ![方案 B · 运行日志页](docs/preview.png)
@@ -64,5 +64,6 @@ F:\IOM-BS-BOT\
 
 ## 版本历史
 
+- **v1.02**（2026-12-26）：新增界面暂停超时提醒与自动继续：界面手动暂停满 10 分钟托盘气泡提醒 1 次，满 20 分钟再提醒「10 秒后自动继续」并在 10 秒后自动继续（期间点继续/停止即取消）；`config.json` 新增 `pause_remind_minutes` / `pause_resume_minutes`（默认 10/10，0 = 关闭对应行为，上限 1440，改完重启生效）；`--ctl pause` 记为 AI 控制暂停（`source="ctl"`），不参与提醒/自动继续；托盘气泡点击可唤出主窗口。同步文档、Obsidian 副本并重出三页截图（版本徽章 v1.02）。
 - **v1.01**（2026-12-25）：新增 Codes 自动兑换脚本（第 10 个脚本、间隔脚本第 4 个）：默认每 6 小时（⚙ 1–24 小时可调，重启按状态文件续期）读取 Wiki Codes 页 Reward Codes，首次启用全量试兑且只兑 Reward Codes 表；状态存 `logs\codes-state.json`，失败分支强制截图、日志以 `Codes ` 开头。依赖新增 `curl_cffi`，界面新增 Codes 脚本行与间隔参数窗（模板就绪 10/10），同步文档与三页截图。同日同版本重打包：已兑随机梗句归类（`Yes, you enter codes here`、`Nice try ;)`、`-1,000 runecrafting xp`）补入 `already`，首轮 3 条已兑码状态修正为 `already`；UI 元素表同步 Arcanist Altars `Drift` 解锁与 `Unlock Echo Altar` 解锁区。同日同版本重打包：修复历史日志脚本筛选（历史条目按行首前缀重建归属，引擎 `_item_tag` 与历史解析共用 `logbus.item_from_text`），并移除脚本筛选的「通用」选项。同日同版本重打包：日志页改按视图宽度自动换行并悬挂缩进（续行对齐时间戳右侧正文），视图由 `QPlainTextEdit` 换为 `QTextEdit`，修正时间戳正则恢复时间戳淡灰与行首脚本名粗体着色。
 - **v1.00**（2026-12-25）：IOM-BOT 全量重构落地（M0–M6）：PySide6 方案 B 界面、分层架构（contracts / infra / engine / ui）、调度与 9 脚本流程迁移、本地 git 发版、文档重写。同日 UI 视觉补强（同版本重打包）：副标题、彩色 chip、日志行号与脚本名粗体、状态胶囊/统计胶囊、侧栏图标与脚本徽标、卡片轻阴影，重出三页截图。同日根目录轻瘦身（同版本重打包）：打包入口移至 `tools\pack_entry.py`、图标移至 `iom_bs\assets\app.ico`、清理 `.ruff_cache\`。同日筛选框等下拉框箭头改版（同版本重打包）：去掉系统下拉方框，改用 `iom_bs\assets\chevron_down.svg` 细线圆角箭头。同日底部按钮对齐旧版（同版本重打包）：运行/暂停/正在停止时隐藏灰色「开始」，底部固定为主按钮（开始/暂停/继续）+ 停止两个按钮。同日 Bomb 参数窗改回旧版双栏操作（同版本重打包）：左栏 13 种炸弹点一下加入，右栏拖动排序 + 逐条删除，底部保留「共 N 发 / 清空列表 / 取消 / 保存」。同日 Bomb 拖动柄改为 `⠿`（与脚本配置页同款，同版本重打包）。同日脚本配置页拖动排序增加占位提示（同版本重打包）：虚线占位框 + 鼠标旁胶囊 + 底部实时位次提示。同日模板核对口径修正（同版本重打包）：`Store`、`Lootbug` 列入无需入口模板，模板就绪由 7/9 改为 9/9。同日侧栏与底部布局改版（同版本重打包）：侧栏改浅樱粉并通到窗口底部，底部状态条右移到主内容区下方；移除侧栏左下 ADB 卡片（ADB 连接与模板信息统一在脚本配置页右栏查看）。
