@@ -18,7 +18,7 @@ from .base import RecognizerBase
 
 
 class CodesRecognizer(RecognizerBase):
-    """Codes 兑换面板的像素判定与 OCR 读取（阈值取自 docs/UI元素表.md 4.20）。"""
+    """Codes 兑换面板的像素判定与 OCR 读取（阈值取自 docs/UI元素表/20-其他菜单页.md）。"""
 
     def _codes_crop(self, frame, box):
         """按基准 1080×1920 的 x1,y1,x2,y2 裁出当前帧像素块。"""

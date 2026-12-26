@@ -43,7 +43,7 @@ F:\IOM-BS-BOT\
   templates\                     模板与子目录（digits / essence / event / LootbugCounterDigits）
   tools\pack_entry.py            打包入口（PyInstaller 用；源码运行用 python -m iom_bs）
   tools\旧残留盘点.py             只读残留盘点
-  docs\                          技术说明、使用说明不在 docs（在根目录）；docs 下为 UI元素表、截图与界面参考
+  docs\                          技术说明、使用说明不在 docs（在根目录）；docs 下为 UI元素表（主表+分表）、截图与界面参考
   logs\                          运行期生成（run-YYYYMMDD.log、card-shots、config-backup、freeze-dump、crash.log、codes-state.json）
 ```
 
@@ -58,7 +58,7 @@ F:\IOM-BS-BOT\
 - `使用说明.md`：用户向（运行前提、界面与选项、脚本效果、常见问题）。
 - `docs\技术说明.md`：维护向（结构、契约、配置、日志、界面、调度、识别器、自愈、打包、维护约定）。
 - `AGENTS.md`：给 AI 的任务说明书（工作流、权限、完成标准）。
-- `docs\UI元素表.md`：界面元素设计期参考（运行时不读取，以 `config.json` + 源码常量 + `templates\` 为准）。
+- `docs\UI元素表.md`：界面元素设计期参考主表；分表见 `docs\UI元素表\`（00~22 共 23 个分表）；运行时不读取，以 `config.json` + 源码常量 + `templates\` 为准。
 - `docs\screenshots\`：三页真实界面截图（运行日志页 / 脚本配置页 / 设置页）。
 
 ## 版本历史
