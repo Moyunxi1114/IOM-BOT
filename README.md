@@ -34,8 +34,8 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 ```
 F:\IOM-BS-BOT\
   IOM-BOT.exe、_internal\        打包产物（不入库，PyInstaller 生成）
-  LICENSE、config.json
-  README.md、使用说明.md、AGENTS.md
+  LICENSE、README.md、使用说明.md、AGENTS.md
+  config.json                    运行期生成（不入库，缺失时按默认值自动生成）
   iom_bs\                        源码包（__main__、config、contracts、logbus、device、vision、ocr、card_text、codes、app）
     assets\                      app.ico（窗口/托盘图标）、chevron_down.svg（下拉框箭头）
     engine\                      scheduler（Engine 调度线程）、state、recovery、recognizers\、scripts\
