@@ -28,3 +28,6 @@ docs/UI元素表.md
 docs/UI元素表/
 docs/ui-shots/
 docs/ui-templates/
+
+# Agent 指引文件（仅本地维护，不入本仓库、不推送远端）
+AGENTS.md
