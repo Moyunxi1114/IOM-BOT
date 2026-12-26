@@ -80,7 +80,7 @@ class LogEntry:
     """一条已归属、已分类着色的日志事件（logbus 产出，界面消费）。"""
     stamp: str          # HH:MM:SS
     text: str           # 正文（不含时间戳前缀）
-    item: str           # 归属脚本；通用为 ""
+    item: str           # 归属脚本；无所属为 ""
     tag: str | None     # 着色标签：card / hot / gift / unread / warn / round / back / None
     category: str       # 统计分类：ok / warn / normal
     line: str           # 含时间戳的完整行（写文件/历史日志同形）

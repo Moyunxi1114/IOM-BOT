@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """运行日志页：工具行 + 着色日志视图 + 右栏「最新提示框」「日志统计」。
 
-- 工具行：脚本筛选（全部/通用/各脚本）、card/gift/异常三 chip（单选可取消）、
+- 工具行：脚本筛选（全部/各脚本）、card/gift/异常三 chip（单选可取消）、
   精简、搜索（不区分大小写，`|` 多词 OR，显示命中行数）、清空（仅当前日志视图）、
   清除（仅历史日志视图，确认弹窗）、自动滚动。
 - 历史日志：列出 logs/run-YYYYMMDD.log，可「全部历史（合并）」或单日；每 5 秒增量读取。
@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from ...config import CARD_SHOT_DIR, ITEM_NAMES, LOGS_DIR
 from ...contracts import LogEntry
-from ..log_model import GENERAL_FILTER, MAX_LOG_LINES, HistoryLog, LogModel
+from ..log_model import MAX_LOG_LINES, HistoryLog, LogModel
 from ..theme import TAG_COLORS, THEME
 from ..widgets import Card, Chip
 
@@ -184,7 +184,6 @@ class LogPage(QWidget):
         row1.setSpacing(6)
         self._script_combo = QComboBox(self)
         self._script_combo.addItem("全部脚本", None)
-        self._script_combo.addItem(GENERAL_FILTER, GENERAL_FILTER)
         for name in ITEM_NAMES:
             self._script_combo.addItem(name, name)
         self._script_combo.setFixedWidth(150)

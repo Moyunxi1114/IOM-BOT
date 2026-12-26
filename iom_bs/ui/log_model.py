@@ -13,12 +13,11 @@ import time
 from collections import deque
 
 from ..contracts import LogEntry
-from ..logbus import CHIP_FILTERS, classify_entry, line_matches_filter
+from ..logbus import CHIP_FILTERS, classify_entry, item_from_text, line_matches_filter
 
 MAX_LOG_LINES = 2000
 STATS_WINDOW_SECONDS = 15 * 60
 HISTORY_TAIL_BYTES = 256 * 1024
-GENERAL_FILTER = "通用"     # 脚本筛选里「通用」= 不归属任何脚本的日志
 
 # 精简模式保留的关键词（结果行由 category 判定：ok / warn 都算结果；这里收轮次小结与启停）
 COMPACT_KEYWORDS = (
@@ -82,7 +81,7 @@ class LogModel:
         self.max_lines = max_lines
         self._records: list[LogEntry] = []
         self.stats = LogStats()
-        self.script: str | None = None    # None=全部；GENERAL_FILTER=通用；其余=脚本名
+        self.script: str | None = None    # None=全部；其余=脚本名
         self.chip: str | None = None      # "card" / "gift" / "warn" / None
         self.compact = False
         self.search = ""
@@ -113,10 +112,7 @@ class LogModel:
 
     def matches(self, entry: LogEntry) -> bool:
         if self.script:
-            if self.script == GENERAL_FILTER:
-                if entry.item:
-                    return False
-            elif entry.item != self.script:
+            if entry.item != self.script:
                 tag = "[%s]" % self.script.lower()
                 if tag not in entry.line.lower():
                     return False
@@ -149,7 +145,8 @@ def entry_from_line(line: str) -> LogEntry | None:
     else:
         stamp, text = "", raw
     category, tag = classify_entry(text)
-    return LogEntry(stamp=stamp, text=text, item="", tag=tag, category=category, line=raw)
+    return LogEntry(stamp=stamp, text=text, item=item_from_text(text), tag=tag,
+                    category=category, line=raw)
 
 
 class HistoryLog:

@@ -13,6 +13,7 @@ import threading
 import time
 from collections import deque
 
+from .config import ITEM_NAMES
 from .contracts import LogEntry
 
 # ---------------------------------------------------------------- 分类与着色规则
@@ -107,6 +108,19 @@ CHIP_FILTERS = {
     "gift": "gift",
     "warn": "|".join(WARN_WORDS),
 }
+
+
+def item_from_text(text):
+    """按行首前缀推断归属脚本（引擎 _item_tag 与历史日志解析共用）；推断不出返回 ""。"""
+    text = str(text or "")
+    if text.startswith("[card]") or text.startswith("卡牌提示框"):
+        return "Card"
+    for name in ITEM_NAMES:
+        if (text.startswith(name + " ") or text.startswith(name + "（")
+                or text.startswith("在等 " + name + "：")
+                or text.startswith("未识别到 " + name)):
+            return name
+    return ""
 
 
 # ---------------------------------------------------------------- 日志总线

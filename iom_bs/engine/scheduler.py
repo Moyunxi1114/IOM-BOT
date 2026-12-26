@@ -24,6 +24,7 @@ from ..contracts import (
     TemplateStatus,
 )
 from ..device import DEFAULT_EMULATOR, Device
+from ..logbus import item_from_text
 from ..vision import (
     EVENT_EXIT_POS, NO_TEMPLATE_ITEMS, OB_EXIT_POS, OB_RETURN_POS, Viewport,
     build_geometry, load_digit_templates, load_essence_icons,
@@ -223,14 +224,7 @@ class Engine(
 
     def _item_tag(self, text):
         """判断一行日志属于哪个子项：行首带项名优先，其次看当前在跑的项。"""
-        if text.startswith("[card]") or text.startswith("卡牌提示框"):
-            return "Card"
-        for name in ITEM_NAMES:
-            if (text.startswith(name + " ") or text.startswith(name + "（")
-                    or text.startswith("在等 " + name + "：")
-                    or text.startswith("未识别到 " + name)):
-                return name
-        return self._cur_name or ""
+        return item_from_text(text) or self._cur_name or ""
 
     def _log(self, text):
         """日志走这里，并带上归属项；回调异常不打断引擎。"""
