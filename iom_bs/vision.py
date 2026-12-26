@@ -708,7 +708,7 @@ class Viewport:
     def config_geometry(self, cfg):
         """返回按当前倍率缩放的几何副本（不修改传入对象）。"""
         return scaled_geometry(cfg, self._kx, self._ky)
-# Arcanist 脚本（Essence 子页）固定坐标与判定阈值（基准 1080×1920，见 docs/UI元素表/15-Arcanist.md）
+# Arcanist 脚本（Essence 子页）固定坐标与判定阈值（基准 1080×1920，见 UI 元素表 15-Arcanist.md）
 ARCANIST_MENU_POS = (539, 1816)
 ARCANIST_ENTRY_POS = (600, 837)
 ARCANIST_SATCHEL_POS = (950, 1695)
@@ -720,7 +720,7 @@ ESSENCE_BATTLE_WAIT_RATIO = 0.30      # 剩余血量低于该比例才等战斗�
 ESSENCE_BATTLE_WAIT_TIMEOUT = 120.0   # 等待战斗结束上限（秒）
 ESSENCE_BATTLE_POLL = 0.4             # 等待时截帧轮询间隔（秒）
 
-# Codes 脚本（Options → Codes 兑换面板）固定坐标与阈值（基准 1080×1920，见 docs/UI元素表/20-其他菜单页.md）
+# Codes 脚本（Options → Codes 兑换面板）固定坐标与阈值（基准 1080×1920，见 UI 元素表 20-其他菜单页.md）
 CODES_MENU_POS = (539, 1816)
 CODES_OPTIONS_POS = (480, 1437)
 CODES_LINK_POS = (539, 1611)
