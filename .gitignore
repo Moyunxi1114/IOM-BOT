@@ -22,3 +22,9 @@ logs/
 # 说明：config.json 入库，每次提交同步提交，调阈值、改冷却都能追溯
 # templates/ 里的 png 入库，换模板同样有历史可查
 # OCR 模型 models/ 入库，保证新目录自包含
+
+# 私人素材（仅在独立本地 Git 仓库维护，不入本仓库、不推送远端）
+docs/UI元素表.md
+docs/UI元素表/
+docs/ui-shots/
+docs/ui-templates/
