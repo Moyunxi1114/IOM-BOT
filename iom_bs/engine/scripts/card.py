@@ -6,22 +6,22 @@ import time
 
 from ...card_combine import category_layout, match_detail_title
 from ...vision import (
-    CARD_COMBINE_ACTION_POS, CARD_COMBINE_ANIM_TIMEOUT, CARD_COMBINE_CLOSE_POS,
+    CARD_COMBINE_ACTION_POS, CARD_COMBINE_ANCHOR_TOL,
+    CARD_COMBINE_ANIM_TIMEOUT, CARD_COMBINE_CLOSE_POS,
     CARD_COMBINE_CLOSE_WAIT, CARD_COMBINE_COL_STEP, CARD_COMBINE_DETAIL_WAIT,
     CARD_COMBINE_ENTRY_POS, CARD_COMBINE_FAIL_LABEL,
     CARD_COMBINE_FLOAT_INTERVAL, CARD_COMBINE_FLOAT_SAMPLES,
     CARD_COMBINE_GRID_SETTLE, CARD_COMBINE_GRID_X, CARD_COMBINE_GRID_Y,
-    CARD_COMBINE_MENU_POS, CARD_COMBINE_MENU_WAIT,
-    CARD_COMBINE_MAX_SCROLL_TRIES, CARD_COMBINE_PAGE_WAIT,
+    CARD_COMBINE_HEADER_SAFE_Y, CARD_COMBINE_MENU_POS,
+    CARD_COMBINE_MENU_WAIT, CARD_COMBINE_MAX_SCROLL_TRIES,
+    CARD_COMBINE_MISC_WINDOWS, CARD_COMBINE_PAGE_WAIT,
     CARD_COMBINE_POLL, CARD_COMBINE_RESULT_TAP_POS, CARD_COMBINE_RESULT_WAIT,
-    CARD_COMBINE_REWIND_END_Y, CARD_COMBINE_REWIND_START_Y,
-    CARD_COMBINE_REWIND_STEPS, CARD_COMBINE_REWIND_WAIT,
     CARD_COMBINE_ROW_STEP, CARD_COMBINE_ROW_TOP_OFFSET,
     CARD_COMBINE_SCROLL_CENTER_Y, CARD_COMBINE_SCROLL_DURATION,
-    CARD_COMBINE_SCROLL_MAX_STEP, CARD_COMBINE_SCROLL_MIN_STEP,
-    CARD_COMBINE_SCROLL_WAIT, CARD_COMBINE_SCROLL_X,
-    CARD_COMBINE_SELECTED_MIN, CARD_COMBINE_SLOT_H, CARD_COMBINE_SLOT_W,
-    CARD_COMBINE_TAB_POS, CARD_COMBINE_TAB_WAIT,
+    CARD_COMBINE_SCROLL_GAIN, CARD_COMBINE_SCROLL_MAX_STEP,
+    CARD_COMBINE_SCROLL_MIN_STEP, CARD_COMBINE_SCROLL_WAIT,
+    CARD_COMBINE_SCROLL_X, CARD_COMBINE_SELECTED_MIN, CARD_COMBINE_SLOT_H,
+    CARD_COMBINE_SLOT_W, CARD_COMBINE_TAB_POS, CARD_COMBINE_TAB_WAIT,
 )
 
 
@@ -119,18 +119,6 @@ class CardScriptMixin:
             return False
         return self._sleep(CARD_COMBINE_SCROLL_WAIT)
 
-    def _card_rewind_top(self):
-        start = (CARD_COMBINE_SCROLL_X, CARD_COMBINE_REWIND_START_Y)
-        end = (CARD_COMBINE_SCROLL_X, CARD_COMBINE_REWIND_END_Y)
-        for _ in range(CARD_COMBINE_REWIND_STEPS):
-            if self._stop_flag.is_set():
-                return False
-            if not self._card_drag(start, end):
-                return False
-            if not self._sleep(CARD_COMBINE_REWIND_WAIT):
-                return False
-        return self._sleep(CARD_COMBINE_GRID_SETTLE)
-
     def _card_fail_shot(self, frame, label):
         shot = self._recognizer.save_shot(
             frame, "%s_%s" % (CARD_COMBINE_FAIL_LABEL, label), force=True)
@@ -214,125 +202,137 @@ class CardScriptMixin:
         return (CARD_COMBINE_GRID_X[0] + CARD_COMBINE_SLOT_W // 2
                 + CARD_COMBINE_COL_STEP * col)
 
+    def _card_scroll_step_for(self, diff):
+        """把目标像素差折算成手指拖动距离（delta>0 看后面分类）。"""
+        raw = int(round(abs(diff) / CARD_COMBINE_SCROLL_GAIN))
+        step = min(CARD_COMBINE_SCROLL_MAX_STEP, max(
+            CARD_COMBINE_SCROLL_MIN_STEP, raw))
+        return step if diff > 0 else -step
+
+    def _card_align_header(self, anchor, desired_y, tol):
+        """从当前滚动位置把 anchor 分类标题条顶边对齐到 desired_y；返回 (offset, frame)。"""
+        desired_offset = float(anchor["top"]) - float(desired_y)
+        last_offset = None
+        last_step = 0
+        retry = 0
+        for _ in range(CARD_COMBINE_MAX_SCROLL_TRIES):
+            if self._stop_flag.is_set():
+                return None
+            frame = self._grab_checked(0.3)
+            if frame is None:
+                if not self._sleep(0.3):
+                    return None
+                continue
+            offset = self._card_scroll_offset(frame)
+            if offset is not None:
+                retry = 0
+                last_offset = offset
+                diff = desired_offset - offset
+                if abs(diff) <= tol:
+                    return offset, frame
+                step = self._card_scroll_step_for(diff)
+                if not self._card_scroll(step):
+                    return None
+                last_step = step
+                continue
+            if last_offset is None:
+                # 当前落在长分类内部、看不到标题条：先向顶部找一条标题条
+                step = -CARD_COMBINE_SCROLL_MAX_STEP
+            else:
+                est = last_offset + last_step * CARD_COMBINE_SCROLL_GAIN
+                diff = desired_offset - est
+                if abs(diff) <= tol and retry == 0:
+                    # 可能只是 OCR 漏读，原位置再抓一帧；仍读不到再动
+                    retry = 1
+                    last_step = 0
+                    if not self._sleep(CARD_COMBINE_GRID_SETTLE):
+                        return None
+                    continue
+                step = self._card_scroll_step_for(diff)
+            if not self._card_scroll(step):
+                return None
+            last_step = step
+        return None
+
     def _card_locate_fixed(self, name, req):
-        """固定槽位分类：锚定任一可见分类条，按目录布局推算目标槽位并点选核对。"""
-        if not self._card_rewind_top():
-            return None
-        layout = {b["name"]: b for b in category_layout()}
-        block = layout.get(req.target.category)
+        """固定槽位分类：把目标行对齐到网格可视区，再点选核对详情。"""
+        layout = category_layout()
+        blocks = {b["name"]: b for b in layout}
+        block = blocks.get(req.target.category)
         if block is None or req.target.index < 0:
             self._log("%s 卡表里没有固定槽位：%s" % (name, req.target.name))
             return None
         row = req.target.index // 9
         col = req.target.index % 9
-        for _ in range(CARD_COMBINE_MAX_SCROLL_TRIES):
-            if self._stop_flag.is_set():
+        safe_lo, safe_hi = CARD_COMBINE_HEADER_SAFE_Y
+        if row <= 4:
+            anchor = block
+            lo = max(safe_lo, CARD_COMBINE_GRID_Y[0] + 4
+                     - CARD_COMBINE_ROW_TOP_OFFSET
+                     - CARD_COMBINE_ROW_STEP * row)
+            hi = min(safe_hi, CARD_COMBINE_GRID_Y[1] - 4
+                     - CARD_COMBINE_SLOT_H - CARD_COMBINE_ROW_TOP_OFFSET
+                     - CARD_COMBINE_ROW_STEP * row)
+        else:
+            idx = next((i for i, b in enumerate(layout)
+                        if b["name"] == block["name"]), -1)
+            if idx < 0 or idx + 1 >= len(layout):
+                self._log("%s 固定槽位分类 %s 缺少下一分类锚点"
+                          % (name, block["name"]))
                 return None
-            frame = self._grab_checked(0.3)
-            if frame is None:
-                if not self._sleep(0.3):
-                    return None
-                continue
-            offset = self._card_scroll_offset(frame)
-            if offset is None:
-                if not self._card_scroll(CARD_COMBINE_SCROLL_MAX_STEP):
-                    return None
-                continue
-            header_y = block["top"] - offset
-            top = int(round(header_y + CARD_COMBINE_ROW_TOP_OFFSET
-                            + CARD_COMBINE_ROW_STEP * row))
-            bottom = top + CARD_COMBINE_SLOT_H
-            grid_top, grid_bottom = CARD_COMBINE_GRID_Y
-            if top >= grid_top + 2 and bottom <= grid_bottom - 2:
-                center_x = int(round(self._card_slot_center_x(col)))
-                center_y = int(round(top + CARD_COMBINE_SLOT_H / 2.0))
-                status, detail, shot_frame, reason = self._card_click_and_check(
-                    req, center_x, top)
-                if status == "ready":
-                    return {"center": (center_x, center_y), "top": top}
-                if status == "aborted":
-                    return None
-                shot = self._card_fail_shot(shot_frame or frame, "detail")
-                self._log("%s 选中 %s 核对未通过：%s ｜ 截图：%s"
-                          % (name, req.target.name, reason, shot))
-                return None
-            if top < grid_top + 2:
-                delta = -max(CARD_COMBINE_SCROLL_MIN_STEP, min(
-                    CARD_COMBINE_SCROLL_MAX_STEP, (grid_top + 30) - top))
-            else:
-                delta = max(CARD_COMBINE_SCROLL_MIN_STEP, min(
-                    CARD_COMBINE_SCROLL_MAX_STEP, bottom - (grid_bottom - 30)))
-            if not self._card_scroll(delta):
-                return None
-        frame = self._grab_checked(0.3)
-        shot = self._card_fail_shot(frame, "locate")
-        self._log("%s 定位固定槽位 %s 超时 ｜ 截图：%s"
-                  % (name, req.target.name, shot))
-        return None
-
-    def _card_align_misc(self, name, block):
-        """把 Misc 分类滚到所有行都完整可见的窗口；返回 (标题条顶 y, 帧)。"""
-        row_span = (CARD_COMBINE_ROW_TOP_OFFSET
-                    + CARD_COMBINE_ROW_STEP * (block["rows"] - 1)
-                    + CARD_COMBINE_SLOT_H)
-        min_h = CARD_COMBINE_GRID_Y[0] - CARD_COMBINE_ROW_TOP_OFFSET + 22
-        max_h = CARD_COMBINE_GRID_Y[1] - row_span - 6
-        target = (min_h + max_h) / 2.0
-        if not self._card_rewind_top():
+            anchor = layout[idx + 1]
+            stride = anchor["top"] - block["top"]
+            lo = max(safe_lo, CARD_COMBINE_GRID_Y[0] + 4 + stride
+                     - CARD_COMBINE_ROW_TOP_OFFSET
+                     - CARD_COMBINE_ROW_STEP * row)
+            hi = min(safe_hi, CARD_COMBINE_GRID_Y[1] - 4 - CARD_COMBINE_SLOT_H
+                     + stride - CARD_COMBINE_ROW_TOP_OFFSET
+                     - CARD_COMBINE_ROW_STEP * row)
+        if hi < lo:
+            self._log("%s 固定槽位 %s 找不到可见标题条位置"
+                      % (name, req.target.name))
             return None
-        for _ in range(CARD_COMBINE_MAX_SCROLL_TRIES):
-            if self._stop_flag.is_set():
-                return None
-            frame = self._grab_checked(0.3)
-            if frame is None:
-                if not self._sleep(0.3):
-                    return None
-                continue
-            offset = self._card_scroll_offset(frame)
-            if offset is None:
-                if not self._card_scroll(CARD_COMBINE_SCROLL_MAX_STEP):
-                    return None
-                continue
-            header_y = block["top"] - offset
-            if min_h <= header_y <= max_h:
-                if not self._sleep(CARD_COMBINE_GRID_SETTLE):
-                    return None
-                frame2 = self._grab_checked(0.3)
-                if frame2 is None:
-                    return None
-                offset2 = self._card_scroll_offset(frame2)
-                if offset2 is None:
-                    return header_y, frame2
-                header_y2 = block["top"] - offset2
-                if min_h <= header_y2 <= max_h:
-                    return header_y2, frame2
-                continue
-            delta = header_y - target
-            sign = 1 if delta > 0 else -1
-            step = min(CARD_COMBINE_SCROLL_MAX_STEP, max(
-                CARD_COMBINE_SCROLL_MIN_STEP, abs(int(delta))))
-            if not self._card_scroll(sign * step):
-                return None
-        frame = self._grab_checked(0.3)
-        shot = self._card_fail_shot(frame, "misc_scroll")
-        self._log("%s 滚动到 Misc 网格失败 ｜ 截图：%s" % (name, shot))
-        return None
-
-    def _card_locate_misc(self, name, req):
-        """Misc 动态槽位：多帧纵向浮动筛候选，再逐个点选读标题确认目标。"""
-        layout = {b["name"]: b for b in category_layout()}
-        block = layout.get("Misc")
-        if block is None:
-            self._log("%s 卡表缺少 Misc 分类" % name)
-            return None
-        aligned = self._card_align_misc(name, block)
+        tol = min(CARD_COMBINE_ANCHOR_TOL, max(12.0, (hi - lo) / 2.0 - 4.0))
+        aligned = self._card_align_header(anchor, (lo + hi) / 2.0, tol)
         if aligned is None:
+            frame = self._grab_checked(0.3)
+            shot = self._card_fail_shot(frame, "locate")
+            self._log("%s 定位固定槽位 %s 超时 ｜ 截图：%s"
+                      % (name, req.target.name, shot))
             return None
-        header_y, frame = aligned
+        offset, frame = aligned
+        header_y = block["top"] - offset
+        top = int(round(header_y + CARD_COMBINE_ROW_TOP_OFFSET
+                        + CARD_COMBINE_ROW_STEP * row))
+        bottom = top + CARD_COMBINE_SLOT_H
+        if (top < CARD_COMBINE_GRID_Y[0] + 2
+                or bottom > CARD_COMBINE_GRID_Y[1] - 2):
+            shot = self._card_fail_shot(frame, "locate")
+            self._log("%s 定位固定槽位 %s 越出网格（%d..%d）｜ 截图：%s"
+                      % (name, req.target.name, top, bottom, shot))
+            return None
+        center_x = int(round(self._card_slot_center_x(col)))
+        center_y = int(round(top + CARD_COMBINE_SLOT_H / 2.0))
+        status, _detail, shot_frame, reason = self._card_click_and_check(
+            req, center_x, top)
+        if status == "ready":
+            return {"center": (center_x, center_y), "top": top}
+        if status == "aborted":
+            return None
+        shot = self._card_fail_shot(shot_frame or frame, "detail")
+        self._log("%s 选中 %s 核对未通过：%s ｜ 截图：%s"
+                  % (name, req.target.name, reason, shot))
+        return None
+
+    def _card_misc_slots(self, block, offset, scanned):
+        """按当前偏移量列出窗口内完整可见且未扫描过的 Misc 槽位。"""
+        header_y = block["top"] - offset
         slots = []
         for row in range(block["rows"]):
             row_count = min(9, block["count"] - 9 * row)
             for col in range(row_count):
+                if (row, col) in scanned:
+                    continue
                 top = int(round(header_y + CARD_COMBINE_ROW_TOP_OFFSET
                                 + CARD_COMBINE_ROW_STEP * row))
                 if (top < CARD_COMBINE_GRID_Y[0]
@@ -340,47 +340,78 @@ class CardScriptMixin:
                     continue
                 slots.append((row, col, top,
                               int(round(self._card_slot_center_x(col)))))
-        if not slots:
-            shot = self._card_fail_shot(frame, "misc_slots")
-            self._log("%s Misc 网格没有完整可见的候选槽位 ｜ 截图：%s"
-                      % (name, shot))
+        return slots
+
+    def _card_locate_misc(self, name, req):
+        """Misc 动态槽位：分两段稳定窗口抓多帧浮动候选，再逐个点选读标题确认。"""
+        layout = category_layout()
+        blocks = {b["name"]: b for b in layout}
+        block = blocks.get("Misc")
+        if block is None:
+            self._log("%s 卡表缺少 Misc 分类" % name)
             return None
-        frames = [frame]
-        for _ in range(CARD_COMBINE_FLOAT_SAMPLES - 1):
-            if not self._sleep(CARD_COMBINE_FLOAT_INTERVAL):
+        scanned = set()
+        checked_any = False
+        last_frame = None
+        for anchor_name, desired_y in CARD_COMBINE_MISC_WINDOWS:
+            anchor = blocks.get(anchor_name)
+            if anchor is None:
+                self._log("%s 卡表缺少 Misc 扫描锚点 %s" % (name, anchor_name))
                 return None
-            fr = self._grab_checked(0.3)
-            if fr is None:
+            aligned = self._card_align_header(
+                anchor, desired_y, CARD_COMBINE_ANCHOR_TOL)
+            if aligned is None:
+                frame = self._grab_checked(0.3)
+                shot = self._card_fail_shot(frame or last_frame, "misc_scroll")
+                self._log("%s 滚动到 Misc 网格失败 ｜ 截图：%s" % (name, shot))
                 return None
-            frames.append(fr)
-        candidates = self._recognizer.card_float_candidates(frames, slots)
-        if not candidates:
-            shot = self._card_fail_shot(frames[0], "misc_float")
+            offset, frame = aligned
+            last_frame = frame
+            slots = self._card_misc_slots(block, offset, scanned)
+            if not slots:
+                continue
+            scanned.update((slot[0], slot[1]) for slot in slots)
+            frames = [frame]
+            for _ in range(CARD_COMBINE_FLOAT_SAMPLES - 1):
+                if not self._sleep(CARD_COMBINE_FLOAT_INTERVAL):
+                    return None
+                fr = self._grab_checked(0.3)
+                if fr is None:
+                    return None
+                frames.append(fr)
+            candidates = self._recognizer.card_float_candidates(frames, slots)
+            last_frame = frames[-1]
+            if not candidates:
+                continue
+            checked_any = True
+            header_y = block["top"] - offset
+            for row, col, _peak in candidates:
+                if self._stop_flag.is_set():
+                    return None
+                top = int(round(header_y + CARD_COMBINE_ROW_TOP_OFFSET
+                                + CARD_COMBINE_ROW_STEP * row))
+                center_x = int(round(self._card_slot_center_x(col)))
+                status, _detail, shot_frame, reason = self._card_click_and_check(
+                    req, center_x, top)
+                if shot_frame is not None:
+                    last_frame = shot_frame
+                if status == "ready":
+                    return {"center": (center_x,
+                                       int(round(top + CARD_COMBINE_SLOT_H / 2.0))),
+                            "top": top}
+                if status == "aborted":
+                    return None
+                if status == "title_match_not_ready":
+                    shot = self._card_fail_shot(
+                        shot_frame or last_frame, "misc_detail")
+                    self._log("%s 选中 %s 核对未通过：%s ｜ 截图：%s"
+                              % (name, req.target.name, reason, shot))
+                    return None
+        if not checked_any:
+            shot = self._card_fail_shot(last_frame, "misc_float")
             self._log("%s Misc 多帧未筛出上下浮动候选，放弃本次 ｜ 截图：%s"
                       % (name, shot))
             return None
-        last_frame = frames[-1]
-        for row, col, _peak in candidates:
-            if self._stop_flag.is_set():
-                return None
-            top = int(round(header_y + CARD_COMBINE_ROW_TOP_OFFSET
-                            + CARD_COMBINE_ROW_STEP * row))
-            center_x = int(round(self._card_slot_center_x(col)))
-            status, detail, shot_frame, reason = self._card_click_and_check(
-                req, center_x, top)
-            if shot_frame is not None:
-                last_frame = shot_frame
-            if status == "ready":
-                return {"center": (center_x,
-                                   int(round(top + CARD_COMBINE_SLOT_H / 2.0))),
-                        "top": top}
-            if status == "aborted":
-                return None
-            if status == "title_match_not_ready":
-                shot = self._card_fail_shot(shot_frame or last_frame, "misc_detail")
-                self._log("%s 选中 %s 核对未通过：%s ｜ 截图：%s"
-                          % (name, req.target.name, reason, shot))
-                return None
         shot = self._card_fail_shot(last_frame, "misc_not_found")
         self._log("%s 未在 Misc 浮动候选中找到 %s（%s）｜ 截图：%s"
                   % (name, req.target.name, req.tier, shot))
