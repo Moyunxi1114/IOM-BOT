@@ -10,6 +10,25 @@ import cv2
 import numpy as np
 
 from ...card_text import repair_card_drone_text, normalize_card_text, parse_card_text, card_structure_check
+from ...card_combine import (
+    classify_combine_overlay, detect_action_label, extract_card_tier,
+    match_category_name, parse_card_progress, parse_combine_request,
+)
+from ...vision import (
+    CARD_COMBINE_ACTION_BOX, CARD_COMBINE_ACTION_MIN, CARD_COMBINE_ACTION_TOL,
+    CARD_COMBINE_COMBINE_RGB, CARD_COMBINE_COLOR_TOL,
+    CARD_COMBINE_HEADER_EDGE_RGB, CARD_COMBINE_HEADER_FILL_RGB,
+    CARD_COMBINE_HEADER_MIN_EDGE, CARD_COMBINE_HEADER_MIN_FILL,
+    CARD_COMBINE_HEADER_OCR_BOX, CARD_COMBINE_HEADER_SCAN_Y,
+    CARD_COMBINE_HEADER_TOL, CARD_COMBINE_HEADER_X, CARD_COMBINE_HINT_BOX,
+    CARD_COMBINE_IGNITE_RGB, CARD_COMBINE_ODDS_BOX, CARD_COMBINE_ODDS_MIN,
+    CARD_COMBINE_ODDS_RGB, CARD_COMBINE_PANEL_BOX, CARD_COMBINE_PANEL_MIN,
+    CARD_COMBINE_PANEL_RGB, CARD_COMBINE_PROGRESS_BOX,
+    CARD_COMBINE_FLOAT_MIN_PEAK, CARD_COMBINE_FLOAT_MIN_SCORE,
+    CARD_COMBINE_FLOAT_SEARCH_PAD, CARD_COMBINE_FLOAT_TEMPLATE_HALF_X,
+    CARD_COMBINE_FLOAT_TEMPLATE_Y, CARD_COMBINE_SELECTED_RING_INSET,
+    CARD_COMBINE_SLOT_H, CARD_COMBINE_SLOT_W, CARD_COMBINE_TITLE_BOX,
+)
 from .base import RecognizerBase, CARD_BLOCK_GAP, CARD_BLOCK_LEFT, CARD_BLOCK_MIN_H, CARD_BLOCK_MIN_W, CARD_BOX_DARK_MAX, CARD_BOX_EDGE_MIN_FRAC, CARD_BOX_MAX_H, CARD_BOX_MIN_H, CARD_BOX_RIGHT_FRAC, CARD_CLICK_PRESS_MS, CARD_CLICK_RETRIES, CARD_CLICK_WAIT, CARD_CLICK_X, CARD_CLICK_Y, CARD_OCR_REGION, CARD_READ_TRIES, CARD_READ_WAIT, CARD_TEXT_LEFT, CARD_TEXT_RIGHT, CARD_TOP_BAND
 
 
@@ -459,10 +478,16 @@ class CardRecognizer(RecognizerBase):
         return "ok", text, raws, rejects, shot_frame, sx
 
     def _log_card_result(self, text, raws, rejects, shot_frame):
-        """记录一次提示框识别结果并保存对应截图。"""
+        """记录一次提示框识别结果、保存截图；若是有效 10/10 返回合成请求。"""
+        request = None
         if text:
             self.save_shot(shot_frame, text)
             self._io.log("[card] %s" % text)
+            try:
+                request = parse_combine_request(text)
+            except Exception as exc:
+                self._io.log("卡牌 10/10 解析失败：%s" % exc)
+                request = None
         else:
             raw_show = " ｜ ".join(dict.fromkeys(r for r in raws if r)) or "（无文字）"
             shot = self.save_shot(
@@ -470,6 +495,7 @@ class CardRecognizer(RecognizerBase):
             reason = " ｜ 拦截：%s" % "；".join(dict.fromkeys(rejects)) if rejects else ""
             self._io.log("[card] （文字未识别）原始识别：%s%s ｜ 截图：%s"
                       % (raw_show[:200], reason, shot or "（未保存）"))
+        return request
 
     def _log_card_fallback_vanished(self, top, shot_frame, raws):
         """兜底重读期间提示框已消失：只留一张说明截图，不点击、不记异常。"""
@@ -515,7 +541,7 @@ class CardRecognizer(RecognizerBase):
                 return True
         return False
 
-    def clear_card_popups(self):
+    def clear_card_popups(self, on_10of10=None):
         """作为 Card 子脚本执行时，把左侧那一叠卡牌/碎片提示框逐个记文字并点掉。
 
         固定点击点：最上面提示框的中心 (CARD_CLICK_X, CARD_CLICK_Y)。
@@ -528,6 +554,8 @@ class CardRecognizer(RecognizerBase):
         还不行就保留截图，日志写「（文字未识别）」+ 原始识别串 + 截图文件名，方便后期核对。
         点击后下一轮若仍识别到同一提示框（慢速时点击被吞），只补点不重复记日志/计数，
         最多补点 CARD_CLICK_RETRIES 次。
+
+        on_10of10 传入时，只收集本次清理中写日志的有效 10/10 合成请求；不传时行为与以前一致。
         """
         cleared = 0
         empty_confirm = 0
@@ -585,7 +613,12 @@ class CardRecognizer(RecognizerBase):
                     self._log_card_fallback_vanished(top, shot_frame, raws)
                 continue          # 提示框自己消失了（被别的逻辑点掉/淡出），不点不记
 
-            self._log_card_result(text, raws, rejects, shot_frame)
+            request = self._log_card_result(text, raws, rejects, shot_frame)
+            if request is not None and on_10of10 is not None:
+                try:
+                    on_10of10(request)
+                except Exception as exc:
+                    self._io.log("卡牌 10/10 请求登记失败：%s" % exc)
             last_popup = {
                 "block_text": normalize_card_text(str(top[4] or "")),
                 "text": text or "",
@@ -605,3 +638,233 @@ class CardRecognizer(RecognizerBase):
         elif cleared:
             self._io.log("卡牌提示框已清空（共消除 %d 个）" % cleared)
         return cleared
+
+    # ---------- Cards 网格／详情／合成页识别（自动合成用）
+
+    def _card_crop_xyxy(self, frame, box):
+        """按 1080×1920 基准的 x1,y1,x2,y2 裁块；空返回 None。"""
+        if frame is None or frame.size == 0:
+            return None
+        x1, y1, x2, y2 = self._viewport.xyxy(box, frame.shape[:2])
+        h, w = frame.shape[:2]
+        x1, x2 = max(0, min(x1, w)), max(0, min(x2, w))
+        y1, y2 = max(0, min(y1, h)), max(0, min(y2, h))
+        if x2 <= x1 or y2 <= y1:
+            return None
+        patch = frame[y1:y2, x1:x2]
+        return patch if patch.size else None
+
+    def _card_ocr_box(self, frame, box, scales=(2,), join_lines=True):
+        """对基准框裁切后放大 OCR；scales 依次尝试，读到非空就返回。"""
+        patch = self._card_crop_xyxy(frame, box)
+        if patch is None:
+            return ""
+        for scale in scales:
+            big = cv2.resize(patch, None, fx=scale, fy=scale,
+                             interpolation=cv2.INTER_CUBIC)
+            lines = self._rapid_ocr_lines(big)
+            parts = [str(l[4]).strip() for l in lines if str(l[4]).strip()]
+            text = (" " if join_lines else " | ").join(parts)
+            if text:
+                return text
+        return ""
+
+    @staticmethod
+    def _card_color_ratio(patch, rgb, tol):
+        if patch is None or patch.size == 0:
+            return 0.0
+        b = patch[:, :, 0].astype(np.int16)
+        g = patch[:, :, 1].astype(np.int16)
+        r = patch[:, :, 2].astype(np.int16)
+        tr, tg, tb = rgb
+        mask = ((np.abs(r - tr) <= tol) & (np.abs(g - tg) <= tol)
+                & (np.abs(b - tb) <= tol))
+        return float(mask.mean())
+
+    def cards_page_open(self, frame):
+        """当前是否为 Cards 卡牌网格页（非 Infernals / Card Odds / 全屏合成页）。"""
+        if frame is None or frame.size == 0:
+            return False
+        panel = self._card_crop_xyxy(frame, CARD_COMBINE_PANEL_BOX)
+        odds = self._card_crop_xyxy(frame, CARD_COMBINE_ODDS_BOX)
+        return (self._card_color_ratio(panel, CARD_COMBINE_PANEL_RGB,
+                                       CARD_COMBINE_COLOR_TOL) >= CARD_COMBINE_PANEL_MIN
+                and self._card_color_ratio(odds, CARD_COMBINE_ODDS_RGB,
+                                           CARD_COMBINE_COLOR_TOL) >= CARD_COMBINE_ODDS_MIN)
+
+    def card_overlay_state(self, frame):
+        """识别全屏合成页：结果页返回 result，动画页返回 animation，否则 None。"""
+        if frame is None or frame.size == 0:
+            return None
+        for scale in (2, 3):
+            text = self._card_ocr_box(frame, CARD_COMBINE_HINT_BOX, (scale,))
+            if not text:
+                continue
+            state = classify_combine_overlay(text, "result")
+            if state:
+                return state
+            state = classify_combine_overlay(text, "animation")
+            if state:
+                return state
+        return None
+
+    def read_card_detail(self, frame):
+        """读取选中卡详情：标题、品阶、进度、按钮文字与启用色。未选中时字段为空。"""
+        title = self._card_ocr_box(frame, CARD_COMBINE_TITLE_BOX, (2, 3))
+        progress_text = self._card_ocr_box(frame, CARD_COMBINE_PROGRESS_BOX, (3,))
+        action_text = self._card_ocr_box(frame, CARD_COMBINE_ACTION_BOX, (3,))
+        action = detect_action_label(action_text)
+        action_ready = False
+        if action in ("Combine", "Ignite"):
+            rgb = (CARD_COMBINE_COMBINE_RGB if action == "Combine"
+                   else CARD_COMBINE_IGNITE_RGB)
+            patch = self._card_crop_xyxy(frame, CARD_COMBINE_ACTION_BOX)
+            action_ready = (
+                self._card_color_ratio(patch, rgb, CARD_COMBINE_ACTION_TOL)
+                >= CARD_COMBINE_ACTION_MIN)
+        return {
+            "title": title,
+            "tier": extract_card_tier(title),
+            "progress": parse_card_progress(progress_text),
+            "progress_text": progress_text,
+            "action": action,
+            "action_text": action_text,
+            "action_ready": action_ready,
+        }
+
+    def card_slot_selected(self, frame, center_x, slot_top):
+        """槽位外约 4px 的亮黄选中框占比（R>190、G>170、B<120）。"""
+        if frame is None or frame.size == 0:
+            return 0.0
+        sx, sy = self._viewport.frame_scale(frame.shape[:2])
+        outer_x1 = int(round((center_x - (CARD_COMBINE_SLOT_W / 2.0 + 4)) * sx))
+        outer_x2 = int(round((center_x + (CARD_COMBINE_SLOT_W / 2.0 + 4)) * sx))
+        outer_y1 = int(round((slot_top - 4) * sy))
+        outer_y2 = int(round((slot_top + CARD_COMBINE_SLOT_H + 4) * sy))
+        h, w = frame.shape[:2]
+        outer_x1, outer_x2 = max(0, outer_x1), min(w, outer_x2)
+        outer_y1, outer_y2 = max(0, outer_y1), min(h, outer_y2)
+        inset = int(round(CARD_COMBINE_SELECTED_RING_INSET * min(sx, sy)))
+        inner_x1, inner_x2 = outer_x1 + inset, outer_x2 - inset
+        inner_y1, inner_y2 = outer_y1 + inset, outer_y2 - inset
+        if outer_x2 <= outer_x1 or outer_y2 <= outer_y1:
+            return 0.0
+        outer = frame[outer_y1:outer_y2, outer_x1:outer_x2]
+        if outer.size == 0:
+            return 0.0
+        b = outer[:, :, 0].astype(np.int16)
+        g = outer[:, :, 1].astype(np.int16)
+        r = outer[:, :, 2].astype(np.int16)
+        yellow = (r > 190) & (g > 170) & (b < 120)
+        total = int(yellow.sum())
+        cells = yellow.size
+        if inner_x2 > inner_x1 and inner_y2 > inner_y1:
+            inner = yellow[inner_y1 - outer_y1:inner_y2 - outer_y1,
+                           inner_x1 - outer_x1:inner_x2 - outer_x1]
+            total -= int(inner.sum())
+            cells -= inner.size
+        return float(total) / cells if cells > 0 else 0.0
+
+    def card_category_bars(self, frame):
+        """扫描左侧分类标题条并按 OCR 匹配分类名，返回 [(category, y_top)]。"""
+        if frame is None or frame.size == 0:
+            return []
+        h, w = frame.shape[:2]
+        sx, sy = self._viewport.frame_scale(frame.shape[:2])
+        rgb = frame[:, :, ::-1].astype(np.int16)
+        x0 = max(0, int(round(CARD_COMBINE_HEADER_X[0] * sx)))
+        x1 = min(w, int(round(CARD_COMBINE_HEADER_X[1] * sx)))
+        y0 = max(0, int(round(CARD_COMBINE_HEADER_SCAN_Y[0] * sy)))
+        y1 = min(h, int(round(CARD_COMBINE_HEADER_SCAN_Y[1] * sy)))
+        if x1 <= x0 + 10 or y1 <= y0 + 50:
+            return []
+        edge = (np.abs(rgb - np.array(CARD_COMBINE_HEADER_EDGE_RGB)).max(axis=2)
+                <= CARD_COMBINE_HEADER_TOL)[:, x0:x1]
+        fill = (np.abs(rgb - np.array(CARD_COMBINE_HEADER_FILL_RGB)).max(axis=2)
+                <= CARD_COMBINE_HEADER_TOL)[:, x0:x1]
+        edge_row = edge.mean(axis=1)
+        fill_row = fill.mean(axis=1)
+        cum = np.concatenate(([0.0], np.cumsum(fill_row)))
+        off_start = max(1, int(round(4 * sy)))
+        off_end = max(off_start + 1, int(round(40 * sy)))
+        min_gap = int(round(60 * sy))
+        top_limit = y1 - off_end
+        candidates = []
+        last_y = -min_gap
+        for y in range(y0, max(y0, top_limit)):
+            if y - last_y < min_gap:
+                continue
+            if edge_row[y] < CARD_COMBINE_HEADER_MIN_EDGE:
+                continue
+            below = (cum[y + off_end] - cum[y + off_start]) / float(off_end - off_start)
+            if below < CARD_COMBINE_HEADER_MIN_FILL:
+                continue
+            y_base = y / sy
+            bx1, by1, bx2, by2 = CARD_COMBINE_HEADER_OCR_BOX
+            box = (bx1, y_base + by1, bx2, y_base + by2)
+            text = self._card_ocr_box(frame, box, (2,))
+            category = match_category_name(text)
+            if category:
+                candidates.append((category, float(y_base)))
+                last_y = y
+        return candidates
+
+    def card_float_candidates(self, frames, slots):
+        """多帧纵向位移筛出可合成卡候选。
+
+        slots 为 [(row, col, top, center_x)]（基准 1080×1920）；
+        返回 [(row, col, peak_px)]，按位移从大到小排序。
+        """
+        if not frames or len(frames) < 2 or not slots:
+            return []
+        first = frames[0]
+        if first is None or first.size == 0:
+            return []
+        h, w = first.shape[:2]
+        sx, sy = self._viewport.frame_scale(first.shape[:2])
+        gray0 = cv2.cvtColor(first, cv2.COLOR_BGR2GRAY) if first.ndim == 3 else first
+        half_x = max(6, int(round(CARD_COMBINE_FLOAT_TEMPLATE_HALF_X * sx)))
+        tpl_y0 = int(round(CARD_COMBINE_FLOAT_TEMPLATE_Y[0] * sy))
+        tpl_y1 = int(round(CARD_COMBINE_FLOAT_TEMPLATE_Y[1] * sy))
+        pad = max(4, int(round(CARD_COMBINE_FLOAT_SEARCH_PAD * sy)))
+        grays = [gray0]
+        for fr in frames[1:]:
+            if fr is None or fr.size == 0 or fr.shape[:2] != (h, w):
+                continue
+            grays.append(cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY)
+                         if fr.ndim == 3 else fr)
+        if len(grays) < 2:
+            return []
+        out = []
+        for slot in slots:
+            try:
+                row, col, top, center_x = slot[:4]
+                cx = int(round(center_x * sx))
+                tx0, tx1 = cx - half_x, cx + half_x
+                ty0 = int(round(top * sy)) + tpl_y0
+                ty1 = int(round(top * sy)) + tpl_y1
+                if (tx0 < 0 or tx1 > w or ty0 - pad < 0
+                        or ty1 + pad > h or tx1 <= tx0 or ty1 <= ty0):
+                    continue
+                tpl = gray0[ty0:ty1, tx0:tx1]
+                if tpl.size == 0:
+                    continue
+                dys = [0.0]
+                min_score = 1.0
+                for g in grays[1:]:
+                    search = g[ty0 - pad:ty1 + pad, tx0:tx1]
+                    if search.shape[0] < tpl.shape[0] or search.shape[1] < tpl.shape[1]:
+                        continue
+                    res = cv2.matchTemplate(search, tpl, cv2.TM_CCOEFF_NORMED)
+                    _, mx, _, loc = cv2.minMaxLoc(res)
+                    dys.append((loc[1] - pad) / sy)
+                    min_score = min(min_score, float(mx))
+                if min_score < CARD_COMBINE_FLOAT_MIN_SCORE:
+                    continue
+                peak = max(dys) - min(dys)
+                if peak >= CARD_COMBINE_FLOAT_MIN_PEAK:
+                    out.append((int(row), int(col), round(float(peak), 1)))
+            except Exception:
+                continue
+        out.sort(key=lambda item: (-item[2], item[0], item[1]))
+        return out
