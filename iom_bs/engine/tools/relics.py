@@ -1,0 +1,208 @@
+# -*- coding: utf-8 -*-
+"""relics刷新 小工具：挂机空档空闲时打开 Relics 重抽并开箱，直到 Your Average 达标。
+
+流程全部固定坐标零额外等待点击，识别点只有两个：Summary 页 OCR 读 1/N、
+Open All 按钮变暗判定开箱结束。达标或出错后通知控制器关闭开关并写回配置。
+"""
+from __future__ import annotations
+
+import time
+
+from ...config import RELICS_AVG_DEFAULT, TOOL_RELICS
+from ...vision import (
+    RELICS_BUY_200_POS, RELICS_ENTRY_POS, RELICS_MENU_POS,
+    RELICS_MIN_ROUND_REMAIN, RELICS_OPENALL_POLL, RELICS_OPENALL_TIMEOUT,
+    RELICS_OPEN_ALL_POS, RELICS_READ_RETRY_WAIT, RELICS_READ_TRIES,
+    RELICS_REROLL_POS, RELICS_SUMMARY_CLOSE_POS, RELICS_SUMMARY_POS,
+)
+
+
+class RelicsToolMixin:
+    """relics刷新：空档里重抽 Relics 宝箱直到 Divine 档 Your Average ≥ 1/分母。"""
+
+    # ---------- 配置与待跑判定
+
+    def _relics_cfg(self):
+        """返回 (开关是否启用, 达标分母 N)。"""
+        with self._lock:
+            tool = dict((self._cfg.get("tools") or {}).get(TOOL_RELICS) or {})
+        enabled = bool(tool.get("enabled", False))
+        try:
+            denominator = int(tool.get("average_denominator", RELICS_AVG_DEFAULT))
+        except (TypeError, ValueError):
+            denominator = RELICS_AVG_DEFAULT
+        return enabled, denominator
+
+    def _tool_pending(self):
+        """开关打开且本次挂机还没达标/出错停用过，空档里可以跑这个工具。"""
+        with self._lock:
+            tool = (self._cfg.get("tools") or {}).get(TOOL_RELICS) or {}
+            return bool(tool.get("enabled", False)) and TOOL_RELICS not in self._tools_done
+
+    def _tool_can_start(self, deadline, pause_base):
+        """空档剩余够开一轮重抽才跑（不够就留给下一段空档）。"""
+        return (self._tool_pending()
+                and self._gap_remaining(deadline, pause_base)
+                >= RELICS_MIN_ROUND_REMAIN)
+
+    def _mark_tool_done(self):
+        with self._lock:
+            self._tools_done.add(TOOL_RELICS)
+
+    def _notify_tool_off(self):
+        """达标/出错：标记本次挂机不再跑，并通知控制器把开关关掉写回配置。"""
+        self._mark_tool_done()
+        cb = self._callbacks.on_tool_off
+        if cb is not None:
+            try:
+                cb(TOOL_RELICS)
+            except Exception:
+                pass
+
+    # ---------- 空档入口
+
+    def _run_gap_tool(self, deadline, pause_base, yield_fn=None):
+        """空档空闲时跑 relics刷新，直到达标 / 停用 / 到点 / yield_fn 到期让出。
+
+        非停止状态下结束都先退回主界面，交回间隔调度继续；返回结束原因。
+        """
+        reason = self._relics_refresh_loop(deadline, pause_base, yield_fn)
+        if not self._stop_flag.is_set() and not self._round_invalid:
+            self._back_to_main(quiet=True)
+        return reason
+
+    def _relics_refresh_loop(self, deadline, pause_base, yield_fn=None):
+        """进 Relics → 读 Summary → 未达标 Reroll/200×2/Open All 等变暗 → 再读。"""
+        if not self._back_to_main(quiet=True):
+            if self._stop_flag.is_set() or self._round_invalid:
+                return "aborted"
+            return self._relics_fail("进 Relics 前没能退回主界面")
+        for pos in (RELICS_MENU_POS, RELICS_ENTRY_POS):
+            reason = self._relics_tap(pos)
+            if reason:
+                return reason
+        _, denominator = self._relics_cfg()
+        self._log("relics刷新 已打开 Relics，目标 Your Average ≥ 1/%d" % denominator)
+        rerolls = 0
+        while True:
+            self._wait_resume()
+            if self._stop_flag.is_set() or self._round_invalid:
+                return "aborted"
+            enabled, denominator = self._relics_cfg()
+            if not enabled:
+                self._log("relics刷新 已停用，退出让出（已刷新 %d 次）" % rerolls)
+                return "disabled"
+            # 1) 打开 Summary 读 Your Average
+            reason = self._relics_tap(RELICS_SUMMARY_POS)
+            if reason:
+                return reason
+            value, frame, text = self._relics_read_average()
+            if value is None:
+                return self._relics_fail(
+                    "读取 Your Average 失败（连续 %d 次没认出 1/N，最后读到「%s」）"
+                    % (RELICS_READ_TRIES, (text or "").strip() or "空"), frame)
+            # 2) 关掉 Summary 回到 Relics 页
+            reason = self._relics_tap(RELICS_SUMMARY_CLOSE_POS)
+            if reason:
+                return reason
+            if value <= denominator:
+                self._log("relics刷新 已达标：Your Average 1/%s ≥ 1/%d，开关已自动关闭"
+                          % (value, denominator))
+                self._notify_tool_off()
+                return "done"
+            self._log("relics刷新 当前 Your Average 1/%s（目标 ≥ 1/%d，已刷新 %d 次）"
+                      % (value, denominator, rerolls))
+            # 3) 一轮结束：让出条件只在轮次边界检查（当前画面已在 Relics 页）
+            if not enabled:
+                self._log("relics刷新 已停用，退出让出（已刷新 %d 次 · 当前 1/%s）"
+                          % (rerolls, value))
+                return "disabled"
+            if self._stop_flag.is_set() or self._round_invalid:
+                return "aborted"
+            if self._gap_remaining(deadline, pause_base) < RELICS_MIN_ROUND_REMAIN:
+                self._log("relics刷新 空档剩余不足 %.0f 秒，下段空档继续（已刷新 %d 次 · 当前 1/%s）"
+                          % (RELICS_MIN_ROUND_REMAIN, rerolls, value))
+                return "yield"
+            if yield_fn is not None and yield_fn():
+                self._log("relics刷新 有间隔脚本到期，先让出（已刷新 %d 次 · 当前 1/%s）"
+                          % (rerolls, value))
+                return "yield"
+            # 4) 未达标：Reroll → 200×2 → Open All → 等按钮变暗
+            step = self._relics_reroll_once(rerolls + 1)
+            if step != "ok":
+                return step
+            rerolls += 1
+
+    # ---------- 单步动作
+
+    def _tap_pos(self, pos):
+        """固定坐标点一下（device.click 内部先等暂停恢复）；停住/失败返回 False。"""
+        x, y = self._scale_point(pos)
+        return self._click(x, y)
+
+    def _relics_tap(self, pos):
+        """点固定坐标；成功返回空串，否则返回结束原因 aborted / error。"""
+        if self._tap_pos(pos):
+            return ""
+        if self._stop_flag.is_set() or self._round_invalid:
+            return "aborted"
+        return self._relics_fail("点击 %s 下发失败" % (pos,))
+
+    def _relics_read_average(self):
+        """刚点完 Summary：截图 + OCR 读 1/N，读不出重截重读至多 RELICS_READ_TRIES 次。"""
+        frame = None
+        text = ""
+        for attempt in range(1, RELICS_READ_TRIES + 1):
+            self._wait_resume()
+            if self._stop_flag.is_set() or self._round_invalid:
+                return None, frame, text
+            frame = self._grab_checked(0.2)
+            if frame is not None:
+                text, value = self._recognizer.read_relics_average(frame)
+                if value is not None:
+                    return value, frame, text
+            if attempt < RELICS_READ_TRIES and not self._sleep(RELICS_READ_RETRY_WAIT):
+                return None, frame, text
+        return None, frame, text
+
+    def _relics_reroll_once(self, index):
+        """Reroll → 200×2 → Open All → 轮询 Open All 变暗；返回 ok/aborted/disabled/error。"""
+        for pos in (RELICS_REROLL_POS, RELICS_BUY_200_POS, RELICS_BUY_200_POS,
+                    RELICS_OPEN_ALL_POS):
+            reason = self._relics_tap(pos)
+            if reason:
+                return reason
+        started = time.monotonic()
+        pause_base = self._paused_total_seconds()
+        while True:
+            self._wait_resume()
+            if self._stop_flag.is_set() or self._round_invalid:
+                return "aborted"
+            frame = self._grab_checked(0.2)
+            if frame is not None and self._recognizer.relics_openall_done(frame):
+                elapsed = (time.monotonic() - started
+                           - (self._paused_total_seconds() - pause_base))
+                self._log("relics刷新 第 %d 次 reroll 开箱完成（%.1f 秒）"
+                          % (index, max(0.0, elapsed)))
+                return "ok"
+            if not self._relics_cfg()[0]:
+                self._log("relics刷新 第 %d 次 reroll 开箱中已停用，退出让出" % index)
+                return "disabled"
+            elapsed = (time.monotonic() - started
+                       - (self._paused_total_seconds() - pause_base))
+            if elapsed >= RELICS_OPENALL_TIMEOUT:
+                return self._relics_fail(
+                    "第 %d 次 reroll 开箱超时（%.0f 秒 Open All 仍没变暗）"
+                    % (index, RELICS_OPENALL_TIMEOUT), frame)
+            if not self._sleep(RELICS_OPENALL_POLL):
+                return "aborted"
+
+    def _relics_fail(self, detail, frame=None):
+        """出错收尾：强制存截图 + 写日志 + 自动关开关；返回 error。"""
+        shot = None
+        if frame is not None and getattr(frame, "size", 0):
+            shot = self._recognizer.save_shot(frame, "relics fail", force=True)
+        self._log("relics刷新 %s%s，开关已自动关闭"
+                  % (detail, (" ｜ 截图：%s" % shot) if shot else ""))
+        self._notify_tool_off()
+        return "error"

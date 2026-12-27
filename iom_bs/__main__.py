@@ -23,7 +23,8 @@ from PySide6.QtWidgets import QApplication
 from . import APP_NAME, APP_VERSION
 from .app import install_crash_log, set_autostart
 from .config import (
-    CARD_SHOT_DIR, ICON_PATH, LOGS_DIR, TEMPLATE_DIR, load_config, save_config,
+    CARD_SHOT_DIR, ICON_PATH, LOGS_DIR, TEMPLATE_DIR, TOOL_RELICS, load_config,
+    save_config,
 )
 from .contracts import EngineCallbacks, RunSnapshot
 from .engine.scheduler import Engine, build_runtime_config
@@ -133,6 +134,7 @@ class _EngineBridge(QObject):
     log_line = Signal(str, str)     # (text, item)
     hit = Signal(str, int)          # (name, total)
     done = Signal()
+    tool_off = Signal(str)          # (tool_id) 引擎达标/出错后关掉工具开关
 
 
 class _MainApp:
@@ -168,14 +170,17 @@ class _MainApp:
 
         scripts_page = self.window._pages["scripts"]
         settings_page = self.window._pages["settings"]
+        tools_page = self.window._pages["tools"]
         scripts_page.jump_log.connect(self.window.show_log_page)
         scripts_page.config_changed.connect(self.on_config_changed)
         settings_page.config_changed.connect(self.on_config_changed)
         settings_page.autostart_changed.connect(self.apply_autostart)
+        tools_page.config_changed.connect(self.on_config_changed)
 
         self._bridge.log_line.connect(self._on_log_line)
         self._bridge.hit.connect(self._on_hit)
         self._bridge.done.connect(self._on_engine_done)
+        self._bridge.tool_off.connect(self._on_tool_off)
 
         self.tray = Tray(ICON_PATH)
         self.tray.show()
@@ -263,6 +268,7 @@ class _MainApp:
             on_hit=self._bridge.hit.emit,
             on_done=self._bridge.done.emit,
             on_item_off=None,
+            on_tool_off=self._bridge.tool_off.emit,
         )
         engine = Engine(runtime, callbacks)
         self.engine = engine
@@ -421,6 +427,25 @@ class _MainApp:
                 self.bus.publish("同步引擎配置失败：%s" % exc)
         self.window._pages["settings"].notify_saved(True, note)
         self.bus.publish("配置已保存到 config.json" + ("，并同步到运行中的引擎" if note else ""))
+
+    def _on_tool_off(self, tool_id: str):
+        """引擎达标/出错后通知：把工具开关关掉、写回配置并同步引擎与界面。"""
+        if tool_id == TOOL_RELICS:
+            self.cfg.tools.relics_refresh["enabled"] = False
+        try:
+            ok = save_config(self.cfg, log=self.bus.publish)
+        except Exception as exc:
+            self.bus.publish("工具开关写回配置异常：%s" % exc)
+            ok = False
+        if not ok:
+            self.bus.publish("工具开关没能写回 config.json，详见日志")
+        engine = self.engine
+        if engine is not None and engine.is_alive():
+            try:
+                engine.apply_config(build_runtime_config(self.cfg))
+            except Exception as exc:
+                self.bus.publish("同步引擎配置失败：%s" % exc)
+        self.window._pages["tools"].set_tool_enabled(tool_id, False)
 
     def apply_autostart(self, enable: bool):
         ok, info = set_autostart(bool(enable))

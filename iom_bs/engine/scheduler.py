@@ -17,7 +17,8 @@ from functools import partial
 from ..codes import format_clock, load_codes_state
 from ..config import (
     ARCANIST_ITEM, CARD_SHOT_DIR, CODES_INTERVAL_MAX_HOURS, CODES_ITEM,
-    CODES_STATE_PATH, EVENT_ITEM, ITEM_NAMES, normalize_script_partition,
+    CODES_STATE_PATH, EVENT_ITEM, ITEM_NAMES, TOOL_RELICS,
+    normalize_script_partition,
 )
 from ..contracts import (
     CommandKind, DeviceOptions, EngineCallbacks, EngineCommand, RunSnapshot,
@@ -42,6 +43,7 @@ from .scripts.event import (
     EVENT_GIFT_CHECK_INTERVAL, GapReason, event_mode, gift_rest_minutes,
 )
 from .state import MainRoundState, RunState
+from .tools import RelicsToolMixin
 
 # 每次进入间隔只执行一遍的间隔脚本（下一次间隔重新允许执行）
 GAP_ONCE_ITEMS = {ARCANIST_ITEM}
@@ -57,6 +59,7 @@ def build_runtime_config(cfg) -> dict:
         "order": list(scripts.get("main_order") or []),
         "gap_order": list(scripts.get("gap_order") or []),
         "items": build_geometry(cfg)["items"],
+        "tools": copy.deepcopy(data.get("tools") or {}),
     }
 
 
@@ -81,6 +84,7 @@ class Engine(
     DroneScriptMixin,
     ObeliskScriptMixin,
     SequenceScriptMixin,
+    RelicsToolMixin,
     threading.Thread,
 ):
     """识别引擎线程。on_log(text, item) / on_hit(name, total) 在后台线程里调用，
@@ -128,6 +132,8 @@ class Engine(
         # 游戏被从外部拉回（闪退/模拟器崩溃/被别的 App 占位）时置位：
         # 主循环看到它就把本轮作废，从队列头（第一个勾选的脚本）重来
         self._round_invalid = False
+        # 本次挂机已达标/出错停用过的工具（用户重新打开开关时清掉）
+        self._tools_done = set()
         engine_cfg = config.get("engine") or {}
         self._state = RunState(shot_dir=CARD_SHOT_DIR,
                                adb_serial=str(engine_cfg.get("adb_serial") or ""))
@@ -163,9 +169,15 @@ class Engine(
         order, gap_order = normalize_script_partition(
             cfg.get("order") or [], cfg.get("gap_order") or [])
         with self._lock:
+            prev_enabled = bool((((self._cfg.get("tools") or {}).get(TOOL_RELICS)
+                                  or {}).get("enabled")))
             self._cfg = cfg
             self._order = order
             self._gap_order = gap_order
+            tool = (cfg.get("tools") or {}).get(TOOL_RELICS) or {}
+            if tool.get("enabled") and not prev_enabled:
+                # 用户重新打开工具开关（关→开）：清掉上一轮达标/出错标记，重新待跑
+                self._tools_done.discard(TOOL_RELICS)
 
     # ---------- 命令队列（EnginePort）：界面只投递，引擎在检查点消费 ----------
     def submit(self, command: EngineCommand):
@@ -743,7 +755,7 @@ class Engine(
         return False
 
     def _gap_idle_wait(self, deadline, pause_base, alive_every=30,
-                       wake_when_scripts=False):
+                       wake_when_scripts=False, wake_when_tool=False):
         next_alive = time.monotonic() + alive_every if alive_every > 0 else 0.0
         while not self._stop_flag.is_set():
             self._consume_commands()
@@ -753,6 +765,8 @@ class Engine(
                 time.sleep(0.1)
                 continue
             if wake_when_scripts and self._enabled_gap_names():
+                return True
+            if wake_when_tool and self._tool_can_start(deadline, pause_base):
                 return True
             remain = self._gap_remaining(deadline, pause_base)
             if remain <= 0:
@@ -871,6 +885,11 @@ class Engine(
                               templates, last_run, next_check, once_done)
         idle_logged = False
 
+        def gap_due():
+            cands, _ = self._due_gap_candidates(
+                templates, last_run, next_check, once_done)
+            return bool(cands)
+
         while not self._stop_flag.is_set():
             self._consume_commands()
             if self._round_invalid:
@@ -884,14 +903,20 @@ class Engine(
 
             enabled = self._enabled_gap_names()
             if not enabled:
-                # 开关全被关闭：静默等待，但监听间隔脚本重新启用
+                # 开关全被关闭：静默等待，但监听间隔脚本重新启用和小工具待跑
                 self._state_update(phase="gap_wait")
                 self._set_current(None, None)
                 if not idle_logged:
                     self._log("当前没有启用的间隔脚本，空档静默等待中")
                     idle_logged = True
+                if self._tool_can_start(deadline, pause_base):
+                    self._run_gap_tool(deadline, pause_base)
+                    if self._stop_flag.is_set() or self._round_invalid:
+                        break
+                    continue
                 if not self._gap_idle_wait(deadline, pause_base, alive_every=30,
-                                           wake_when_scripts=True):
+                                           wake_when_scripts=True,
+                                           wake_when_tool=True):
                     break
                 if self._stop_flag.is_set() or self._round_invalid:
                     break
@@ -938,6 +963,15 @@ class Engine(
                     # 拾取成功后按设置的沉寂时间休息；未拾取则本次间隔内每 5 分钟复查
                     now = time.monotonic()
                     if now < self._gift_ready_at or now < gift_next_at:
+                        if self._tool_can_start(deadline, pause_base):
+                            def gift_yield():
+                                return (gap_due()
+                                        or time.monotonic() >= max(
+                                            self._gift_ready_at, gift_next_at))
+                            self._run_gap_tool(deadline, pause_base, gift_yield)
+                            if self._stop_flag.is_set() or self._round_invalid:
+                                break
+                            continue
                         if not self._gap_short_wait(deadline, pause_base):
                             break
                         continue
@@ -980,7 +1014,12 @@ class Engine(
                     continue
                 break
 
-            # 没启用 Event：短切片等待其他脚本冷却或下一次检查
+            # 没启用 Event：空闲时先跑小工具，否则短切片等待其他脚本冷却或下一次检查
+            if self._tool_can_start(deadline, pause_base):
+                self._run_gap_tool(deadline, pause_base, gap_due)
+                if self._stop_flag.is_set() or self._round_invalid:
+                    break
+                continue
             if not self._gap_short_wait(deadline, pause_base):
                 break
 

@@ -29,6 +29,7 @@ class EngineCallbacks:
     on_hit: Callable[[str, int], None]                # (name, total)
     on_done: Callable[[], None] | None = None
     on_item_off: Callable[[str], None] | None = None  # (name)
+    on_tool_off: Callable[[str], None] | None = None  # (tool_id) 达标/出错后关掉工具开关
 
 
 @dataclass(frozen=True, slots=True)

@@ -95,6 +95,12 @@ EVENT_MODE_LABELS = {
 GIFT_QUIET_DEFAULT_MINUTES = 90
 GIFT_QUIET_MAX_MINUTES = 1440
 
+# 工具页小工具关键词（tools 节）
+TOOL_RELICS = "relics_refresh"
+RELICS_AVG_DEFAULT = 15000
+RELICS_AVG_MIN = 1
+RELICS_AVG_MAX = 999999
+
 
 def normalize_script_partition(order, gap_order, names=None):
     """把挂机脚本与间隔脚本规范成互斥且覆盖全部已注册脚本的两个列表。
@@ -167,6 +173,10 @@ def default_config() -> dict:
                           "interval_hours": CODES_INTERVAL_DEFAULT_HOURS},
             },
         },
+        "tools": {
+            "relics_refresh": {"enabled": False,
+                               "average_denominator": RELICS_AVG_DEFAULT},
+        },
     }
 
 
@@ -207,6 +217,11 @@ class ScriptsConfig:
 
 
 @dataclass
+class ToolsConfig:
+    relics_refresh: dict
+
+
+@dataclass
 class Config:
     version: int = CONFIG_VERSION
     engine: EngineConfig = None
@@ -216,6 +231,7 @@ class Config:
     window: WindowConfig = None
     loop: LoopConfig = None
     scripts: ScriptsConfig = None
+    tools: ToolsConfig = None
 
     def to_dict(self) -> dict:
         """序列化为 config.json 的结构。"""
@@ -244,6 +260,7 @@ class Config:
                 "gap_order": list(self.scripts.gap_order),
                 "items": copy.deepcopy(self.scripts.items),
             },
+            "tools": {"relics_refresh": copy.deepcopy(self.tools.relics_refresh)},
         }
 
     def item(self, name: str) -> dict:
@@ -419,6 +436,21 @@ def config_from_dict(data, warnings: list | None = None) -> Config:
         scripts_raw.get("gap_order") if isinstance(scripts_raw.get("gap_order"), list) else d_scripts["gap_order"],
     )
     scripts = ScriptsConfig(main_order=main_order, gap_order=gap_order, items=items)
+    tools_raw = _section(data, "tools", warnings)
+    d_relic = defaults["tools"][TOOL_RELICS]
+    relic_raw = tools_raw.get(TOOL_RELICS)
+    if not isinstance(relic_raw, dict):
+        if relic_raw is not None:
+            warnings.append("tools.%s 不是对象，已回退默认值" % TOOL_RELICS)
+        relic_raw = {}
+    denominator = max(RELICS_AVG_MIN, min(RELICS_AVG_MAX, _take(
+        relic_raw, "average_denominator", d_relic["average_denominator"], warnings,
+        "tools.relics_refresh.average_denominator")))
+    tools = ToolsConfig(relics_refresh={
+        "enabled": _take(relic_raw, "enabled", d_relic["enabled"], warnings,
+                         "tools.relics_refresh.enabled"),
+        "average_denominator": int(denominator),
+    })
     return Config(
         version=CONFIG_VERSION,
         engine=engine,
@@ -432,6 +464,7 @@ def config_from_dict(data, warnings: list | None = None) -> Config:
         window=window,
         loop=loop,
         scripts=scripts,
+        tools=tools,
     )
 
 

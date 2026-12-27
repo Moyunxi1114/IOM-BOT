@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""主窗口：无边框窗口、自绘标题栏、三页导航、底部状态条、拖边缩放与自收回。
+"""主窗口：无边框窗口、自绘标题栏、四页导航、底部状态条、拖边缩放与自收回。
 
-三页（运行日志 / 脚本配置 / 设置）使用 ui/pages 下的真实页面；本窗口只负责
+四页（运行日志 / 脚本配置 / 工具 / 设置）使用 ui/pages 下的真实页面；本窗口只负责
 外框、导航、底部状态条与状态展示，业务动作通过信号交给 __main__ 的控制器。
 """
 
@@ -21,6 +21,7 @@ from ..config import ICON_PATH
 from .pages.log_page import LogPage
 from .pages.scripts_page import ScriptsPage, fmt_hms, fmt_mmss
 from .pages.settings_page import SettingsPage
+from .pages.tools_page import ToolsPage
 from .theme import THEME
 from .widgets import NavButton, add_shadow
 
@@ -162,6 +163,7 @@ class MainWindow(QWidget):
         self._nav_buttons = {}
         for key, text, glyph in (("log", "运行日志", "\uE8A5"),
                                  ("scripts", "脚本配置", "\uE8FD"),
+                                 ("tools", "工具", "\uE90F"),
                                  ("settings", "设置", "\uE713")):
             btn = NavButton(glyph, text, side)
             btn.clicked.connect(lambda _c=False, k=key: self._switch_page(k))
@@ -204,6 +206,7 @@ class MainWindow(QWidget):
         self._pages = {}
         for key, page in (("log", LogPage(self.cfg, self._stack)),
                           ("scripts", ScriptsPage(self.cfg, self._stack)),
+                          ("tools", ToolsPage(self.cfg, self._stack)),
                           ("settings", SettingsPage(self.cfg, self._stack))):
             self._pages[key] = page
             self._stack.addWidget(page)

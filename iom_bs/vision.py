@@ -755,6 +755,24 @@ CODES_SUBMIT_POLL = 0.35                       # Submit 后轮询提示间隔
 CODES_SUBMIT_TIMEOUT = 7.0                     # 等提示文案上限（秒）
 CODES_RESET_TIMEOUT = 6.0                      # 等提示自动清空/按钮恢复上限
 
+# relics刷新 小工具（Relics 界面，基准 1080×1920，见 UI 元素表 04-Relics.md）
+RELICS_MENU_POS = (539, 1816)              # 主界面底部菜单
+RELICS_ENTRY_POS = (800, 297)              # 菜单里的 Relics 入口
+RELICS_SUMMARY_POS = (90, 357)             # Summary 按钮（进入后 / 开完箱都能打开）
+RELICS_SUMMARY_CLOSE_POS = (540, 1433)     # Summary 页底部 Tap to close
+RELICS_REROLL_POS = (220, 237)             # Reroll 按钮（展开 200 钻下拉）
+RELICS_BUY_200_POS = (884, 497)            # 200 钻确认按钮（点两次：先变橙待确认，再点才扣钻）
+RELICS_OPEN_ALL_POS = (860, 237)           # Open All 开箱
+RELICS_AVG_BOX = (764, 1430, 1020, 1502)   # Divine 档 Your Average 数字 OCR 区 x1, y1, x2, y2
+RELICS_OPENALL_BOX = (766, 186, 954, 288)  # Open All 按钮红占比判定框 x1, y1, x2, y2
+RELICS_OPENALL_DIM_MAX = 0.10              # 红占比低于此值算开箱结束（实测 0.608 → 0.000）
+RELICS_OPENALL_POLL = 0.25                 # 开箱轮询间隔（秒）
+RELICS_OPENALL_TIMEOUT = 120.0             # 等开箱结束上限（秒）
+RELICS_READ_TRIES = 3                      # Your Average 最多读几次（每次重截一帧）
+RELICS_READ_RETRY_WAIT = 0.15              # 重读前等待（秒）
+RELICS_READ_OCR_SCALE = 2                  # OCR 裁剪放大倍率
+RELICS_MIN_ROUND_REMAIN = 30.0             # 空档剩余不足这么多秒就不再开新一轮重抽
+
 # Cards 自动合成（基准 1080×1920，见 UI 元素表 09-Cards.md）
 CARD_COMBINE_MENU_POS = (539, 1816)          # 主界面底部菜单
 CARD_COMBINE_ENTRY_POS = (200, 657)          # 菜单展开后的 Cards 入口
