@@ -8,20 +8,20 @@ from ...card_combine import category_layout, match_detail_title
 from ...vision import (
     CARD_COMBINE_ACTION_POS, CARD_COMBINE_ANCHOR_TOL,
     CARD_COMBINE_ANIM_TIMEOUT, CARD_COMBINE_CLOSE_POS,
-    CARD_COMBINE_CLOSE_WAIT, CARD_COMBINE_COL_STEP, CARD_COMBINE_DETAIL_WAIT,
+    CARD_COMBINE_COL_STEP,
     CARD_COMBINE_ENTRY_POS, CARD_COMBINE_FAIL_LABEL,
     CARD_COMBINE_FLOAT_INTERVAL, CARD_COMBINE_FLOAT_SAMPLES,
     CARD_COMBINE_GRID_SETTLE, CARD_COMBINE_GRID_X, CARD_COMBINE_GRID_Y,
     CARD_COMBINE_HEADER_SAFE_Y, CARD_COMBINE_MENU_POS,
-    CARD_COMBINE_MENU_WAIT, CARD_COMBINE_MAX_SCROLL_TRIES,
-    CARD_COMBINE_MISC_WINDOWS, CARD_COMBINE_PAGE_WAIT,
+    CARD_COMBINE_MAX_SCROLL_TRIES,
+    CARD_COMBINE_MISC_WINDOWS,
     CARD_COMBINE_POLL, CARD_COMBINE_RESULT_TAP_POS, CARD_COMBINE_RESULT_WAIT,
     CARD_COMBINE_ROW_STEP, CARD_COMBINE_ROW_TOP_OFFSET,
     CARD_COMBINE_SCROLL_CENTER_Y, CARD_COMBINE_SCROLL_DURATION,
     CARD_COMBINE_SCROLL_GAIN, CARD_COMBINE_SCROLL_MAX_STEP,
-    CARD_COMBINE_SCROLL_MIN_STEP, CARD_COMBINE_SCROLL_WAIT,
+    CARD_COMBINE_SCROLL_MIN_STEP,
     CARD_COMBINE_SCROLL_X, CARD_COMBINE_SELECTED_MIN, CARD_COMBINE_SLOT_H,
-    CARD_COMBINE_SLOT_W, CARD_COMBINE_TAB_POS, CARD_COMBINE_TAB_WAIT,
+    CARD_COMBINE_SLOT_W, CARD_COMBINE_TAB_POS,
 )
 
 
@@ -85,6 +85,11 @@ class CardScriptMixin:
 
     # ---------- 基础点击 / 拖动 / 失败留图
 
+    def _card_click(self, pos):
+        """点固定坐标不等待；失败返回 False。"""
+        x, y = self._scale_point(pos)
+        return self._click(x, y)
+
     def _card_tap(self, pos, wait):
         x, y = self._scale_point(pos)
         if not self._click(x, y):
@@ -117,7 +122,7 @@ class CardScriptMixin:
             end = (x, cy + step / 2.0)
         if not self._card_drag(start, end):
             return False
-        return self._sleep(CARD_COMBINE_SCROLL_WAIT)
+        return self._wait_scroll_settle(0.9)
 
     def _card_fail_shot(self, frame, label):
         shot = self._recognizer.save_shot(
@@ -130,16 +135,18 @@ class CardScriptMixin:
         """主界面 → 菜单 → Cards → 确认 Cards 网格页。"""
         if not self._ensure_main(name + " 卡牌合成"):
             return False
-        if not self._card_tap(CARD_COMBINE_MENU_POS, CARD_COMBINE_MENU_WAIT):
+        if not self._card_click(CARD_COMBINE_MENU_POS):
             return False
-        if not self._card_tap(CARD_COMBINE_ENTRY_POS, CARD_COMBINE_PAGE_WAIT):
+        if not self._card_click(CARD_COMBINE_ENTRY_POS):
             return False
-        frame = self._grab_checked(0.3)
-        if not self._recognizer.cards_page_open(frame):
-            if not self._card_tap(CARD_COMBINE_TAB_POS, CARD_COMBINE_TAB_WAIT):
+        hit, frame = self._poll_frame(self._recognizer.cards_page_open, 1.8)
+        if not hit:
+            if not self._card_click(CARD_COMBINE_TAB_POS):
                 return False
-            frame = self._grab_checked(0.3)
-        if not self._recognizer.cards_page_open(frame):
+            hit, frame = self._poll_frame(self._recognizer.cards_page_open, 1.0)
+        if not hit:
+            if frame is None:
+                frame = self._grab_checked(0.3)
             shot = self._card_fail_shot(frame, "open")
             self._log("%s 打不开 Cards 网格页，放弃自动合成 ｜ 截图：%s"
                       % (name, shot))
@@ -164,7 +171,12 @@ class CardScriptMixin:
                     continue
             if self._stop_flag.is_set():
                 break
-            self._card_tap(CARD_COMBINE_CLOSE_POS, CARD_COMBINE_CLOSE_WAIT)
+            if not self._card_click(CARD_COMBINE_CLOSE_POS):
+                break
+            hit, _frame = self._poll_frame(
+                lambda f: self._page_state_of(f) == "main", 0.9)
+            if hit:
+                return True
         frame = self._grab_checked(0.3)
         if frame is not None and self._page_state_of(frame) == "main":
             return True
@@ -448,8 +460,7 @@ class CardScriptMixin:
         """
         last_detail, last_frame, last_reason = None, None, ""
         for attempt in range(2):
-            if not self._card_tap((center_x, slot_top + CARD_COMBINE_SLOT_H // 2),
-                                  CARD_COMBINE_DETAIL_WAIT):
+            if not self._card_click((center_x, slot_top + CARD_COMBINE_SLOT_H // 2)):
                 return "aborted", last_detail, last_frame, "点击中断"
             frame = self._grab_checked(0.3)
             if frame is None:
@@ -548,7 +559,7 @@ class CardScriptMixin:
                     detail["title"], req.target, expected_tier=req.after_tier)
                 if ok:
                     return True
-            if not self._card_tap(loc["center"], CARD_COMBINE_DETAIL_WAIT):
+            if not self._card_click(loc["center"]):
                 return False
             frame = self._grab_checked(0.3)
             if frame is None:

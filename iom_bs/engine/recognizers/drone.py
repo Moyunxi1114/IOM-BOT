@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 import cv2
 import numpy as np
@@ -236,19 +237,87 @@ class DroneRecognizer(RecognizerBase):
             return False
         return total < max_hours * 60
 
+    def _box_color_fractions(self, frame, box):
+        """基准坐标框内红/绿按钮底色占比（0..1）；用于 Drone 页面就位判据。"""
+        if frame is None or frame.size == 0:
+            return 0.0, 0.0
+        sx, sy = self._viewport.frame_scale(frame.shape[:2])
+        x, y, w, h = box
+        x0, y0 = max(0, int(round(x * sx))), max(0, int(round(y * sy)))
+        x1, y1 = int(round((x + w) * sx)), int(round((y + h) * sy))
+        crop = frame[y0:y1, x0:x1].astype(np.int16)
+        if crop.size == 0:
+            return 0.0, 0.0
+        b, g, r = crop[:, :, 0], crop[:, :, 1], crop[:, :, 2]
+        red = ((r > 60) & (r > g + 25) & (r > b + 10)).mean()
+        green = ((g > 80) & (g > r + 15)).mean()
+        return float(red), float(green)
+
+    def drone_page_ready(self, frame):
+        """Drones 页面底部导航已出现（主界面同区域红占比仅约 0.3）。"""
+        red, _green = self._box_color_fractions(frame, [250, 1620, 580, 110])
+        return red >= 0.50
+
+    def drone_fuel_tabs_ready(self, frame):
+        """Fuel 分类顶部三标签就位：当前选中 1 绿 + 其余 2 红，排除 Suits 等全红页。"""
+        boxes = ([150, 120, 245, 72], [410, 120, 250, 72], [680, 120, 220, 72])
+        greens = reds = 0
+        for box in boxes:
+            red, green = self._box_color_fractions(frame, box)
+            if green >= 0.35:
+                greens += 1
+            elif red >= 0.45:
+                reds += 1
+        return greens == 1 and reds == 2
+
+    def drone_fuel_labels_ready(self, frame):
+        """Fuel Drones 页燃料时间标签是否就位：首架黄字首行稳定在 y=430..438。"""
+        if frame is None or frame.size == 0:
+            return False
+        sx, sy = self._viewport.frame_scale(frame.shape[:2])
+        x0, y0 = int(round(140 * sx)), int(round(400 * sy))
+        x1, y1 = int(round(232 * sx)), int(round(520 * sy))
+        crop = frame[y0:y1, x0:x1].astype(np.int16)
+        if crop.size == 0:
+            return False
+        b, g, r = crop[:, :, 0], crop[:, :, 1], crop[:, :, 2]
+        mask = (r > 180) & (g > 150) & (b < 120)
+        rows = mask.sum(axis=1)
+        count = int(mask.sum())
+        ys = [i for i, v in enumerate(rows) if v >= 4]
+        if not ys or count < max(10, int(60 * sx * sy)):
+            return False
+        top = (y0 + min(ys)) / sy if sy else float(y0 + min(ys))
+        return 430 <= top <= 438
+
+    def _wait_fuel_labels_ready(self, timeout=2.5):
+        deadline = time.monotonic() + timeout
+        frame = None
+        while not self._io.is_stopped():
+            frame = self._io.grab_checked(0.1)
+            if frame is not None and self.drone_fuel_labels_ready(frame):
+                return frame
+            if time.monotonic() >= deadline:
+                break
+            if not self._io.sleep(0.12):
+                return None
+        return frame
+
     def drone_fuel_step(self, name, index, step):
         """逐架无人机读燃料剩余时间（OCR 主用、字模备用），低于阈值的点它那一行的 100 燃料按钮。
 
         点一次会重新截图复查，还是不够就继续点，直到够了或达到 max_clicks。
         5 架处理完后保存一次全屏截图，无论本次有没有补燃料。
         """
-        frame = self._io.grab_checked(0.15)
+        frame = self._wait_fuel_labels_ready()
         if frame is None:
             self._io.log("%s 第 %d 步：截不到画面，跳过" % (name, index))
             return
+        if not self.drone_fuel_labels_ready(frame):
+            self._io.log("%s 第 %d 步：等 Fuel Drones 时间标签就位超时，按当前帧继续读"
+                         % (name, index))
         max_hours = float(step.get("max_hours", 48))
         max_clicks = int(step.get("max_clicks", 30))
-        click_wait = float(step.get("click_wait", 0.5))
         slots = step.get("slots") or []
         refilled = 0
         for i, slot in enumerate(slots, 1):
@@ -265,8 +334,6 @@ class DroneRecognizer(RecognizerBase):
                 refilled += 1
                 self._io.log("%s 第 %d 步：第 %d 架剩余 %s → 点 100 燃料 (%d, %d) 第 %d 次"
                           % (name, index, i, text, int(pos[0]), int(pos[1]), attempt))
-                if not self._io.sleep(click_wait):
-                    return
                 frame = self._io.grab_checked(0.15)
                 text = self._read_drone_time(
                     frame, slot.get("label"), "s%dr%d" % (i, attempt))

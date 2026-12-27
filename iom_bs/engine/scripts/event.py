@@ -82,8 +82,6 @@ class EventScriptMixin:
         """
         entry = list(item.get("entry") or self._scale_point(EVENT_ENTRY_POS))
         fight = list(item.get("fight") or self._scale_point([140, 1668]))
-        entry_wait = float(item.get("entry_wait", 0.8))
-        fight_wait = float(item.get("fight_wait", 0.8))
         for i in range(rounds):
             if self._stop_flag.is_set() or self._round_invalid:
                 return False, None
@@ -96,7 +94,6 @@ class EventScriptMixin:
                     self._log("%s 已在活动页，点 Fight 开新一波" % name)
                 before_fp = self._device.fingerprint(current)
                 self._click(fight[0], fight[1])
-                self._sleep(fight_wait)
                 after = self._grab_checked(0.2)
                 # 点 Fight 该出新一波（怪物/资源/飘字），一帧不动就是卡死的先兆
                 self._recovery.note_frozen(before_fp, self._device.fingerprint(after), "点 Fight")
@@ -104,15 +101,16 @@ class EventScriptMixin:
             if state == "main":
                 self._log("%s 在主界面，点 Event 入口" % name)
                 self._click(entry[0], entry[1])
-                self._sleep(entry_wait)
-                after = self._grab_checked(0.6)
+                hit, after = self._poll_frame(
+                    lambda f: self._page_state_of(f) == "event", 1.5)
+                if self._stop_flag.is_set():
+                    return False, None
                 after_state = (self._page_state_of(after)
                                if after is not None else None)
-                if after_state == "event":
+                if hit:
                     self._log("%s 已进到活动战斗页" % name)
                     before_fp = self._device.fingerprint(after)
                     self._click(fight[0], fight[1])
-                    self._sleep(fight_wait)
                     post = self._grab_checked(0.2)
                     self._recovery.note_frozen(before_fp,
                                       self._device.fingerprint(post), "点 Fight")

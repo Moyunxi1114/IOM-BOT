@@ -399,6 +399,43 @@ class Engine(
     def _grab_checked(self, retry_wait=0.0):
         return self._recovery.grab_checked(retry_wait)
 
+    def _poll_frame(self, check, timeout, interval=0.12):
+        """轮询截图直到 check(frame) 返回真值；返回 (命中值或 None, 最后一帧)。
+
+        timeout 是等待上限；超时返回最后一帧供调用方兜底，受停止标志打断。
+        """
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        last = None
+        while not self._stop_flag.is_set():
+            frame = self._grab_checked(0.1)
+            if frame is not None:
+                last = frame
+                hit = check(frame)
+                if hit:
+                    return hit, frame
+            if time.monotonic() >= deadline:
+                return None, last
+            if not self._sleep(interval):
+                return None, last
+        return None, last
+
+    def _wait_scroll_settle(self, timeout, interval=0.12):
+        """滚动后等画面停稳：连续两帧指纹无差异即通过；timeout 是上限。"""
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        prev = None
+        while not self._stop_flag.is_set():
+            frame = self._grab_checked(0.1)
+            if frame is not None:
+                fp = self._device.fingerprint(frame)
+                if prev is not None and not self._device.frames_differ(prev, fp):
+                    return True
+                prev = fp
+            if time.monotonic() >= deadline:
+                return True
+            if not self._sleep(interval):
+                return False
+        return False
+
     def _click(self, x, y, press_ms=None):
         return self._device.click(x, y, press_ms=press_ms)
 
@@ -656,14 +693,13 @@ class Engine(
                     self._device.tap_raw(*self._scale_point(EVENT_EXIT_POS))
                 except Exception:
                     break
-                if not self._sleep(1.1):
-                    return False
-                after_frame = self._grab_checked(0.6)
+                hit, after_frame = self._poll_frame(
+                    lambda f: self._page_state_of(f) == "main", 1.1)
                 if after_frame is None:
                     before_fp = None
                     continue
                 frame = after_frame
-                if self._page_state_of(frame) == "main":
+                if hit:
                     self._recovery.reset_freeze()
                     if not quiet:
                         self._log("已回到主界面（点返回按钮 %d 次，画面已确认）" % i)
@@ -697,9 +733,16 @@ class Engine(
                 return False
             where = self._STATE_CN.get(state, state)
             # 上一项刚点完，面板/页面可能还在收尾（Lootbug 买完正在关面板），
-            # 先等一拍复判，别把切换中的画面当成"跑到别的页面了"就急着退页
-            if attempt == 0 and self._sleep(0.7):
-                state = self._page_state()
+            # 先轮询主界面复判，别把切换中的画面当成"跑到别的页面了"就急着退页
+            if attempt == 0:
+                hit, frame = self._poll_frame(
+                    lambda f: self._page_state_of(f) == "main", 0.7)
+                if hit:
+                    return True
+                if self._stop_flag.is_set():
+                    return False
+                state = (self._page_state_of(frame)
+                         if frame is not None else self._page_state())
                 continue
             break
         # 游戏可能被挤到后台（闪退到桌面、被别的 App 顶掉）：这时候在别人的

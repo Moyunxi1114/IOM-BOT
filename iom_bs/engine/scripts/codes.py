@@ -11,7 +11,7 @@ from ...codes import (
 )
 from ...vision import (
     CODES_CLEAR_POS, CODES_KEYS, CODES_LINK_POS, CODES_MENU_POS,
-    CODES_MENU_WAIT, CODES_OPTIONS_POS, CODES_PAGE_WAIT, CODES_RESET_TIMEOUT,
+    CODES_OPTIONS_POS, CODES_RESET_TIMEOUT,
     CODES_SUBMIT_POLL, CODES_SUBMIT_POS, CODES_SUBMIT_TIMEOUT,
     CODES_TAP_WAIT, CODES_TAP_WAIT_SLOW,
 )
@@ -33,15 +33,19 @@ class CodesScriptMixin:
 
     # ---------- 基础动作
 
-    def _codes_tap(self, pos, wait):
-        """点固定坐标并等待；被停止打断返回 False。"""
+    def _codes_click(self, pos):
+        """点固定坐标不等待；失败返回 False。"""
         x, y = self._scale_point(pos)
-        if not self._click(x, y):
+        return self._click(x, y)
+
+    def _codes_tap(self, pos, wait):
+        """点固定坐标并等待（逐字输入用）；被停止打断返回 False。"""
+        if not self._codes_click(pos):
             return False
         return self._sleep(wait)
 
     def _codes_clear(self):
-        return self._codes_tap(CODES_CLEAR_POS, 0.3)
+        return self._codes_click(CODES_CLEAR_POS)
 
     def _codes_schedule_retry(self, state, delay):
         """写入下次检查时间并同步引擎闸门。"""
@@ -56,31 +60,30 @@ class CodesScriptMixin:
 
     def _codes_open_panel(self, name):
         """主界面 → 底部菜单 → Options → Codes 面板；每步核验，失败回主界面。"""
-        if not self._codes_tap(CODES_MENU_POS, CODES_MENU_WAIT):
+        if not self._codes_click(CODES_MENU_POS):
             return False
-        if not self._codes_tap(CODES_OPTIONS_POS, CODES_PAGE_WAIT):
+        if not self._codes_click(CODES_OPTIONS_POS):
             return False
-        frame = self._grab_checked(0.3)
-        if not self._recognizer.codes_entry_ready(frame):
-            if not self._sleep(0.5):
-                return False
-            frame = self._grab_checked(0.3)
-        if not self._recognizer.codes_entry_ready(frame):
+        hit, frame = self._poll_frame(
+            self._recognizer.codes_entry_ready, 1.7)
+        if not hit:
             shot = self._recognizer.save_shot(
                 frame, "Codes options fail", force=True)
             self._log("%s Options 页没打开（看不到底部 Codes 入口），本次放弃 ｜ 截图：%s"
                       % (name, shot or "（未保存）"))
             self._back_to_main(quiet=True)
             return False
-        if not self._codes_tap(CODES_LINK_POS, CODES_PAGE_WAIT):
+        if not self._codes_click(CODES_LINK_POS):
             return False
-        frame = self._grab_checked(0.3)
-        if not self._recognizer.codes_panel_open(frame):
+        hit, frame = self._poll_frame(
+            self._recognizer.codes_panel_open, 0.9)
+        if not hit:
             # 点按可能被吞，补点一次再判
-            if not self._codes_tap(CODES_LINK_POS, CODES_PAGE_WAIT):
+            if not self._codes_click(CODES_LINK_POS):
                 return False
-            frame = self._grab_checked(0.3)
-        if not self._recognizer.codes_panel_open(frame):
+            hit, frame = self._poll_frame(
+                self._recognizer.codes_panel_open, 0.9)
+        if not hit:
             shot = self._recognizer.save_shot(
                 frame, "Codes panel fail", force=True)
             self._log("%s Codes 面板打不开，本次放弃 ｜ 截图：%s"
@@ -92,11 +95,13 @@ class CodesScriptMixin:
     def _codes_close_panel(self, name):
         """收起 Codes 面板并退回主界面（兜底由 _back_to_main 处理）。"""
         frame = self._grab_checked(0.2)
-        if self._recognizer.codes_panel_open(frame):
-            self._codes_tap(CODES_LINK_POS, 0.6)
-            frame = self._grab_checked(0.2)
-            if self._recognizer.codes_panel_open(frame):
-                self._codes_tap(CODES_LINK_POS, 0.6)
+        if frame is not None and self._recognizer.codes_panel_open(frame):
+            closed_check = lambda f: not self._recognizer.codes_panel_open(f)
+            self._codes_click(CODES_LINK_POS)
+            hit, _frame = self._poll_frame(closed_check, 0.9)
+            if not hit and not self._stop_flag.is_set():
+                self._codes_click(CODES_LINK_POS)
+                self._poll_frame(closed_check, 0.9)
         self._back_to_main(quiet=True)
 
     # ---------- 逐码输入与提交

@@ -10,11 +10,10 @@ from ...vision import ARCANIST_ENTRY_POS, ARCANIST_ESSENCE_TAB_POS, ARCANIST_LEF
 class ArcanistScriptMixin:
     """Arcanist 脚本流程：读 Satchel Essence 数量并切到最少的一种。"""
 
-    def _arcanist_tap(self, pos, wait):
-        """点固定坐标并等待；被停止打断返回 False。"""
+    def _arcanist_click(self, pos):
+        """点固定坐标不等待；失败返回 False。"""
         x, y = self._scale_point(pos)
-        self._click(x, y)
-        return self._sleep(wait)
+        return self._click(x, y)
 
     def _wait_arcanist_battle(self, name):
         """需要切换前检查当前战斗：血量低于 30% 才等 Respawn 出现，否则直接切。
@@ -71,18 +70,26 @@ class ArcanistScriptMixin:
         if not self._recovery.guard_foreground(name):
             return False
         self._state_update(step_total=6, step_index=1, step_label="打开奥术背包")
-        if not self._arcanist_tap(ARCANIST_MENU_POS, 0.8):
+        if not self._arcanist_click(ARCANIST_MENU_POS):
             return False
         if not self._recovery.guard_foreground(name):
             return False
-        if not self._arcanist_tap(ARCANIST_ENTRY_POS, 1.0):
+        if not self._arcanist_click(ARCANIST_ENTRY_POS):
             return False
         if not self._recovery.guard_foreground(name):
             return False
-        if not self._arcanist_tap(ARCANIST_SATCHEL_POS, 0.8):
+        if not self._arcanist_click(ARCANIST_SATCHEL_POS):
             return False
-        frame = self._grab_checked(0.3)
-        rows = self._recognizer.read_essence_satchel(frame)
+        def _full_satchel(frame):
+            got = self._recognizer.read_essence_satchel(frame)
+            return got if got and all(v is not None for _, _, v in got) else None
+
+        rows, frame = self._poll_frame(_full_satchel, 3.0)
+        if self._stop_flag.is_set():
+            return False
+        if not rows:
+            rows = (self._recognizer.read_essence_satchel(frame)
+                    if frame is not None else [])
         if not rows:
             shot = self._recognizer.save_shot(
                 frame, "Arcanist satchel fail", force=True)
@@ -115,19 +122,23 @@ class ArcanistScriptMixin:
 
         # 收起 Satchel，切到 Essence 子页
         self._state_update(step_index=2, step_label="切到 Essence 子页")
-        if not self._arcanist_tap(ARCANIST_SATCHEL_POS, 0.6):
+        if not self._arcanist_click(ARCANIST_SATCHEL_POS):
             return False
-        if not self._arcanist_tap(ARCANIST_ESSENCE_TAB_POS, 0.8):
+        if not self._arcanist_click(ARCANIST_ESSENCE_TAB_POS):
             return False
         if not self._recovery.guard_foreground(name):
             return False
-        frame = self._grab_checked(0.3)
-        cur_idx, cur_text = self._recognizer.read_essence_current(frame)
-        if cur_idx is None:
-            if not self._sleep(0.5):
-                return False
-            frame = self._grab_checked(0.3)
-            cur_idx, cur_text = self._recognizer.read_essence_current(frame)
+        def _current_icon(frame):
+            idx, text = self._recognizer.read_essence_current(frame)
+            return (idx, text) if idx is not None else None
+
+        got, frame = self._poll_frame(_current_icon, 2.5)
+        if got is not None:
+            cur_idx, cur_text = got
+        else:
+            cur_idx, cur_text = None, ""
+            if frame is not None:
+                cur_idx, cur_text = self._recognizer.read_essence_current(frame)
         if cur_idx is None:
             shot = self._recognizer.save_shot(
                 frame, "Arcanist icon fail", force=True)
@@ -155,11 +166,20 @@ class ArcanistScriptMixin:
             if not self._recovery.guard_foreground(name):
                 return False
             before = cur_idx
-            if not self._arcanist_tap(direction, 0.65):
+            if not self._arcanist_click(direction):
                 return False
             attempts += 1
-            frame = self._grab_checked(0.3)
-            cur_idx, cur_text = self._recognizer.read_essence_current(frame)
+            def _moved_icon(frame, before=before):
+                idx, text = self._recognizer.read_essence_current(frame)
+                return (idx, text) if idx is not None and idx != before else None
+
+            got, frame = self._poll_frame(_moved_icon, 2.0)
+            if got is not None:
+                cur_idx, cur_text = got
+            elif frame is not None:
+                cur_idx, cur_text = self._recognizer.read_essence_current(frame)
+            else:
+                cur_idx, cur_text = None, ""
             if cur_idx is None:
                 shot = self._recognizer.save_shot(
                     frame, "Arcanist icon fail", force=True)

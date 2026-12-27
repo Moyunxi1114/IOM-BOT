@@ -104,8 +104,9 @@ class SequenceScriptMixin:
                     return False
                 continue
 
-            if kind == "ensure_green":
-                self._seq_ensure_green(name, index, step)
+            if kind == "wait_ready":
+                if not self._seq_wait_ready(name, index, step, templates):
+                    return False
                 continue
 
             if kind == "drone_fuel":
@@ -148,50 +149,57 @@ class SequenceScriptMixin:
                      self._tap_suffix(step)))
         return True
 
-    def _seq_ensure_green(self, name, index, step):
-        region = step.get("region")
+    def _seq_wait_ready(self, name, index, step, templates):
+        """轮询页面就位信号，超时中止流程；只判断界面稳定，不判断业务状态。"""
+        signal = str(step.get("signal") or "")
+        timeout = float(step.get("timeout", 2.0))
+        boxes = step.get("boxes") or []
         need = float(step.get("green_ratio", 0.35))
+        if signal == "green_any":
+            def check(frame):
+                for box in boxes:
+                    crop, _, _ = crop_region(frame, box)
+                    if crop is None:
+                        continue
+                    gg = crop[:, :, 1].astype(np.int16)
+                    rr = crop[:, :, 2].astype(np.int16)
+                    bb = crop[:, :, 0].astype(np.int16)
+                    mask = (gg > 130) & (rr < 100) & (bb < 120)
+                    if mask.size and float(mask.mean()) >= need:
+                        return True
+                return False
+        elif signal == "drone_fuel_labels":
+            def check(frame):
+                return self._recognizer.drone_fuel_labels_ready(frame)
+        elif signal == "drone_page":
+            def check(frame):
+                return self._recognizer.drone_page_ready(frame)
+        elif signal == "drone_fuel_tabs":
+            def check(frame):
+                return self._recognizer.drone_fuel_tabs_ready(frame)
+        elif signal == "template_absent":
+            tpl_name = step.get("template") or ""
+            tpl = self._template_for_match(tpl_name)
+            if tpl is None:
+                tpl = (templates or {}).get(tpl_name)
+            threshold = float(step.get("threshold", 0.85))
 
-        def _green_ratio():
-            frame = self._grab_checked(0.1)
-            if frame is None or not region or len(region) != 4:
-                return 0.0
-            crop, _, _ = crop_region(frame, region)
-            if crop is None:
-                return 0.0
-            gg = crop[:, :, 1].astype(np.int16)
-            rr = crop[:, :, 2].astype(np.int16)
-            bb = crop[:, :, 0].astype(np.int16)
-            mask = (gg > 130) & (rr < 100) & (bb < 120)
-            return float(mask.mean()) if mask.size else 0.0
-
-        ratio = _green_ratio()
-        if ratio < need and self._sleep(0.35):
-            # 页面刚切过来时可能还是过渡帧，隔一会儿再看一眼，取较高的那次
-            ratio = max(ratio, _green_ratio())
-        pos = step.get("pos")
-        if ratio >= need:
-            self._log("%s 第 %d 步：%s 已是绿色选中态（绿占比 %.2f），跳过"
-                      % (name, index, self._step_label(step), ratio))
-            return
-        if not pos:
-            self._log("%s 第 %d 步：%s 不是绿色但没配点击坐标，跳过"
-                      % (name, index, self._step_label(step)))
-            return
-        self._click(int(pos[0]), int(pos[1]))
-        self._log("%s 第 %d 步：%s 当前绿占比 %.2f 未选中 → 点击 (%d, %d)"
-                  % (name, index, self._step_label(step), ratio,
-                     int(pos[0]), int(pos[1])))
-        # 点完复核：真要是误判，这一点会把选中点成取消，补回来
-        if self._sleep(0.5):
-            after = _green_ratio()
-            if after >= need:
-                self._log("%s 第 %d 步：%s 点击后已变选中（绿占比 %.2f）"
-                          % (name, index, self._step_label(step), after))
-            else:
-                self._click(int(pos[0]), int(pos[1]))
-                self._log("%s 第 %d 步：%s 点击后仍未选中（绿占比 %.2f），补点一次"
-                          % (name, index, self._step_label(step), after))
+            def check(frame):
+                if tpl is None:
+                    return True
+                return match_one(frame, tpl, threshold,
+                                 self._viewport.scales) is None
+        else:
+            self._log("%s 第 %d 步：未知就位信号 %s" % (name, index, signal or "（空）"))
+            return False
+        hit, _frame = self._poll_frame(check, timeout, 0.12)
+        if hit:
+            return True
+        self._step_fail = "第 %d 步超时未等到 %s" % (index, self._step_label(step))
+        self._log("%s 第 %d 步：%s 超时（%.1fs），流程中止"
+                  % (name, index, self._step_label(step), timeout))
+        self._recovery.note_freeze_signal()
+        return False
 
     def _seq_claim_or_attack(self, name, index, step, item, templates):
         """同一帧同时识别 ClaimVictory 和 Attack 亮红。
@@ -312,7 +320,7 @@ class SequenceScriptMixin:
 
         for _ in range(rewind):
             self._device.drag(end, start, duration)
-            if not self._sleep(wait * 0.6):
+            if not self._wait_scroll_settle(wait):
                 return None
 
         for attempt in range(tries):
@@ -324,7 +332,7 @@ class SequenceScriptMixin:
             self._log("没找到 %s，向下拖动列表重试（第 %d/%d 次）"
                          % (name, attempt + 1, tries))
             self._device.drag(start, end, duration)
-            if not self._sleep(wait):
+            if not self._wait_scroll_settle(wait):
                 return None
 
         return self._find_template(name, templates, step, per_try)

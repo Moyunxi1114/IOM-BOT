@@ -43,12 +43,15 @@ def _fixed_geometry():
                 "row_min": 0.35, "min_fill": 0.5,
             },
             "sequence": [
-                {"desc": "点开右下角 Store（固定坐标）", "wait": 0.6, "pos": [907, 1811]},
+                {"desc": "点开右下角 Store（固定坐标）", "wait": 0, "pos": [907, 1811]},
                 {"desc": "点 Freebie Pack 的 Claim", "template": "FreebieClaim",
-                 "threshold": 0.88, "timeout": 1.5, "wait": 0.9,
+                 "threshold": 0.88, "timeout": 1.5, "wait": 0,
                  "scroll": {"from": [1022, 1400], "to": [1022, 780], "tries": 6,
                             "wait": 1.0, "duration": 0.35, "rewind": 4, "axis_x": 1022}},
-                {"desc": "按返回按钮回主界面", "wait": 1.1, "pos": [659, 1812]},
+                {"desc": "等 Claim 按钮消失", "kind": "wait_ready",
+                 "signal": "template_absent", "template": "FreebieClaim",
+                 "threshold": 0.88, "timeout": 1.5},
+                {"desc": "按返回按钮回主界面", "wait": 0, "pos": [659, 1812]},
             ],
         },
         "Lootbug": {
@@ -70,17 +73,17 @@ def _fixed_geometry():
             "action": "bomb_grid", "panel_toggle": [945, 1605],
             "panel_template": "FireAll", "panel_threshold": 0.8,
             "fire_all": [762, 1690], "cells": [list(c) for c in BOMB_CELLS],
-            "select_wait": 0.25, "fire_wait": 0.35, "close_after": True,
+            "close_after": True,
             "queue": [], "cooldown": 0.0,
         },
         "Obelisk": {
             "action": "sequence", "trigger_pos": [1012, 527], "threshold": 0.85,
             "cooldown": 0.0, "press_seconds": 66.0, "fixed_cooldown_seconds": 35.0,
             "sequence": [
-                {"desc": "点 Obelisk 按钮（固定坐标）", "pos": [1012, 527], "wait": 1.0},
+                {"desc": "点 Obelisk 按钮（固定坐标）", "pos": [1012, 527], "wait": 0},
                 {"desc": "同帧识别 Claim Victory / Attack；先领奖，否则亮红就长按，冷却则返回",
                  "kind": "claim_or_attack", "template": "ClaimVictory",
-                 "region": [300, 1300, 780, 1620], "threshold": 0.85, "wait": 0.3,
+                 "region": [300, 1300, 780, 1620], "threshold": 0.85, "wait": 0,
                  "scan_timeout": 1.5, "attack_region": [380, 1210, 320, 140],
                  "min_area": 6000, "pos": [540, 1277], "else_pos": [659, 1804]},
                 {"desc": "在战斗中直接点 Exit（固定坐标）", "pos": [1012, 527], "wait": 0.3},
@@ -92,21 +95,27 @@ def _fixed_geometry():
             "cooldown": 5.0, "region": [860, 170, 220, 100], "miss_ends": True,
             "parts": {"upgrade": True, "oil": True, "fuel": True},
             "sequence": [
-                {"desc": "点底部菜单按钮（固定坐标）", "pos": [539, 1816], "wait": 0.8},
-                {"desc": "点 Drones 按钮（固定坐标）", "pos": [399, 299], "wait": 0.8},
-                {"desc": "点 Fuel 按钮（固定坐标）", "pos": [798, 1675], "wait": 0.8},
+                {"desc": "点底部菜单按钮（固定坐标）", "pos": [539, 1816], "wait": 0},
+                {"desc": "点 Drones 按钮（固定坐标）", "pos": [399, 299], "wait": 0},
+                {"desc": "等 Drones 页底部导航就位", "kind": "wait_ready",
+                 "signal": "drone_page", "timeout": 2.0},
+                {"desc": "点 Fuel 分类按钮（固定坐标）", "pos": [798, 1675], "wait": 0},
+                {"desc": "等 Fuel 分类顶部标签就位", "kind": "wait_ready",
+                 "signal": "drone_fuel_tabs", "timeout": 2.0},
                 {"desc": "点 Coal Upgrades 标签（固定坐标）", "pos": [796, 154],
-                 "wait": 0.8, "part": "upgrade"},
+                 "wait": 0, "part": "upgrade"},
                 {"desc": "检测是否有亮红按钮", "kind": "detect",
-                 "region": [780, 330, 190, 1170], "wait": 0.4, "part": "upgrade"},
+                 "region": [780, 330, 190, 1170], "wait": 0.8, "part": "upgrade"},
                 {"desc": "点击可购买按钮", "kind": "click_detect", "wait": 0.2,
                  "part": "upgrade", "taps": 2},
                 {"desc": "点 Generator 标签（固定坐标）", "pos": [276, 155],
-                 "wait": 1.0, "part": "oil"},
-                {"desc": "确保 Max 已选中", "kind": "ensure_green",
-                 "region": [704, 628, 72, 58], "pos": [740, 657],
-                 "green_ratio": 0.35, "wait": 0.3, "part": "oil"},
-                {"desc": "点购买按钮（固定坐标）", "pos": [240, 797], "wait": 0.8,
+                 "wait": 0, "part": "oil"},
+                {"desc": "等 Generator 页按钮区布局就位", "kind": "wait_ready",
+                 "signal": "green_any", "boxes": [[396, 628, 72, 58], [704, 628, 72, 58]],
+                 "green_ratio": 0.35, "timeout": 2.5, "part": "oil"},
+                {"desc": "点 Max 切换为最大档", "pos": [740, 657],
+                 "wait": 0, "part": "oil"},
+                {"desc": "点购买按钮（固定坐标）", "pos": [240, 797], "wait": 0,
                  "part": "oil", "taps": 2},
                 {"desc": "点 Fuel Drones 标签（固定坐标）", "pos": [536, 154],
                  "wait": 0.8, "part": "fuel"},
@@ -118,8 +127,8 @@ def _fixed_geometry():
                      {"label": [130, 1255, 170, 58], "pos": [876, 1342]},
                      {"label": [130, 1535, 170, 58], "pos": [876, 1622]},
                  ],
-                 "wait": 0.4, "max_clicks": 30, "click_wait": 0.5, "part": "fuel"},
-                {"desc": "点返回按钮回主界面（固定坐标）", "pos": [659, 1819], "wait": 1.0},
+                 "wait": 0, "max_clicks": 30, "part": "fuel"},
+                {"desc": "点返回按钮回主界面（固定坐标）", "pos": [659, 1819], "wait": 0},
             ],
         },
         "Event": {
@@ -128,7 +137,7 @@ def _fixed_geometry():
             "entry": [1000, 1210], "fight": [140, 1668],
             "bands": [[232, 450, 372, 1512], [710, 450, 848, 1512]],
             "scales": [0.92, 1.0, 1.08], "tap_gap": 0.45,
-            "entry_wait": 0.8, "fight_wait": 0.8, "nms_distance": 45,
+            "nms_distance": 45,
             "stop_after": False,
         },
         ARCANIST_ITEM: {"action": "essence_balance", "cooldown": 0.0},
@@ -749,8 +758,6 @@ CODES_KEYS = {
 }
 CODES_TAP_WAIT = 0.25                          # 键帽逐字点击间隔（秒）
 CODES_TAP_WAIT_SLOW = 0.35                     # 回显不符重打时的慢速间隔
-CODES_MENU_WAIT = 0.8                          # 底部菜单展开
-CODES_PAGE_WAIT = 0.9                          # Options 页 / Codes 面板切换
 CODES_SUBMIT_POLL = 0.35                       # Submit 后轮询提示间隔
 CODES_SUBMIT_TIMEOUT = 7.0                     # 等提示文案上限（秒）
 CODES_RESET_TIMEOUT = 6.0                      # 等提示自动清空/按钮恢复上限
@@ -816,16 +823,10 @@ CARD_COMBINE_SCROLL_MAX_STEP = 650
 CARD_COMBINE_SCROLL_MIN_STEP = 60
 CARD_COMBINE_SCROLL_GAIN = 0.58              # 实测 ADB 拖动 650→约 375px、250→约 130~150px
 CARD_COMBINE_SCROLL_DURATION = 0.35
-CARD_COMBINE_SCROLL_WAIT = 0.45
 CARD_COMBINE_MAX_SCROLL_TRIES = 40
 CARD_COMBINE_HEADER_SAFE_Y = (600, 1520)     # 标题条顶边可稳定识别的可视范围
 CARD_COMBINE_ANCHOR_TOL = 45                 # 标题条对齐目标顶边允许误差
 CARD_COMBINE_MISC_WINDOWS = (("Misc", 680.0), ("Drones", 1040.0))  # 两段窗口锚定分类与目标顶边
-CARD_COMBINE_MENU_WAIT = 0.8
-CARD_COMBINE_PAGE_WAIT = 1.0
-CARD_COMBINE_TAB_WAIT = 0.6
-CARD_COMBINE_DETAIL_WAIT = 0.5
-CARD_COMBINE_CLOSE_WAIT = 0.8
 CARD_COMBINE_POLL = 0.35
 CARD_COMBINE_ANIM_TIMEOUT = 12.0             # 自然动画实测约 2.4s；留足等待上限
 CARD_COMBINE_RESULT_WAIT = 0.8
