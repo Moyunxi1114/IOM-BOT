@@ -40,7 +40,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 ```
 F:\IOM-BS-BOT\
   IOM-BOT.exe、_internal\        打包产物（不入库，PyInstaller 生成）
-  LICENSE、README.md、使用说明.md、AGENTS.md
+  LICENSE、README.md、使用说明.md、AGENTS.md（本地 AI 任务说明书，不入库）
   config.json                    运行期生成（不入库，缺失时按默认值自动生成）
   iom_bs\                        源码包（__main__、config、contracts、logbus、device、vision、ocr、card_text、card_combine、codes、app）
     assets\                      app.ico（窗口/托盘图标）、chevron_down.svg（下拉框箭头）、card_catalog.json（卡牌目录）
@@ -50,7 +50,7 @@ F:\IOM-BS-BOT\
   templates\                     模板与子目录（digits / essence / event / LootbugCounterDigits）
   tools\pack_entry.py            打包入口（PyInstaller 用；源码运行用 python -m iom_bs）
   tools\旧残留盘点.py             只读残留盘点
-  docs\                          技术说明、使用说明不在 docs（在根目录）；docs 下为界面截图与预览图
+  docs\                          技术说明.md、screenshots\、preview.png
   logs\                          运行期生成（run-YYYYMMDD.log、card-shots、config-backup、freeze-dump、crash.log、codes-state.json）
 ```
 
@@ -64,7 +64,7 @@ F:\IOM-BS-BOT\
 
 - `使用说明.md`：用户向（运行前提、界面与选项、脚本效果、常见问题）。
 - `docs\技术说明.md`：维护向（结构、契约、配置、日志、界面、调度、识别器、自愈、打包、维护约定）。
-- `AGENTS.md`：给 AI 的任务说明书（工作流、权限、完成标准）。
+- `AGENTS.md`：给 AI 的任务说明书（本地文件，不入库；工作流、权限、完成标准）。
 - `docs\screenshots\`：四页真实界面截图（运行日志页 / 脚本配置页 / 工具页 / 设置页）。
 
 ## 版本历史
