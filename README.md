@@ -2,7 +2,7 @@
 
 Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStacks 模拟器）。截屏、点击、滑动全部走 `adb`，不占用电脑键鼠，模拟器最小化或放后台也能跑。
 
-- 当前版本：**v1.03**（IOM-BOT，独立工程 `F:\IOM-BS-BOT`；旧版助手 v1.31 不互通）。
+- 当前版本：**v1.04**（IOM-BOT，独立工程 `F:\IOM-BS-BOT`；旧版助手 v1.31 不互通）。
 - 技术栈：Python 3.14 + PySide6（浅樱粉侧栏）+ OpenCV 模板匹配 + RapidOCRLite + curl_cffi（Codes 抓取 Wiki）+ QSystemTrayIcon；PyInstaller 目录版（`--onedir`）打包为 `IOM-BOT.exe`。
 
 ![方案 B · 运行日志页](docs/preview.png)
@@ -11,7 +11,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 
 | 分支 | 脚本 | 说明 |
 |---|---|---|
-| 挂机 | AutoFarm | 自动切层刷资源（⚙ 模式：雕像 / 观星 / 黑洞；Game JSON 统计同步、无人机套装/Contract 预设/最优楼层切换、星卡升级、黑洞数值反查与 Feed；默认关闭，开发版待实机验证消费型流程） |
+| 挂机 | AutoFarm | 自动切层刷资源（⚙ 模式：雕像 / 观星 / 黑洞；Game JSON 统计同步、无人机套装/Contract 预设/最优楼层切换、星卡升级、黑洞数值反查与 Feed；默认关闭；消费型流程尚未实机验证） |
 | 挂机 | Card | 抽卡牌（OCR 提示框文字；无参数；本次清理出现 10/10 卡牌时自动进 Cards 合成/升阶） |
 | 挂机 | Store | 商店免费礼包领取（绿色填充达标自动点 Freebie Claim） |
 | 挂机 | Lootbug | 清理 Lootbug（⚙ 漂移阈值，按 Lootbug 计数） |
@@ -71,7 +71,8 @@ F:\IOM-BS-BOT\
 
 ## 版本历史
 
-- **v1.03**（2026-12-27）：新增「工具」页（侧栏在脚本配置与设置之间）与第一个小工具「relics刷新」：卡片只有和脚本同款的启用开关 + `Your Average ≥ 1/[分母]` 设置（默认 15000，1–999999，改完即时保存同步引擎），`config.json` 新增 `tools.relics_refresh`（`enabled` / `average_denominator`，旧配置自动补默认）；开关打开后在挂机空档空闲时运行（无启用间隔脚本 / Event gift 沉寂 / 未启用 Event 的空闲；有间隔脚本到期、空档剩余不足 30 秒、暂停或停止时让出），流程为固定坐标零额外等待点击：菜单→Relics→Summary 读 Your Average（OCR）→未达标留在 Relics 页直接 Reroll→200 钻按钮点两次→Open All→轮询 Open All 按钮变暗判开箱结束→再读，直到 `1/N` 的 N ≤ 分母；达标或出错（OCR 连续 3 次读不出 / 开箱超时 120 秒）会强制截图留档并自动关闭开关写回配置；重出四页截图（版本徽章 v1.03，含工具页）。同日内部收敛与脚本元数据注册表：Event 模式/炸弹坐标/Essence 名单单一来源，10 个脚本的分支、说明、徽章、参数窗、模板要求、截图排除前缀与默认配置统一由 `iom_bs\script_registry.py` 派生（无界面与行为变化）。同日同版本重打包：Drone 燃料时间改为纯 RapidOCR（删除 `templates\digits`）；Lootbug 计数改为 RapidOCR 主用、`LootbugCounterDigits` 0~9 字模兜底（回退与不一致记日志）。同日（开发中，未打包）：新增第 11 个脚本 AutoFarm（挂机首位、默认关闭，雕像 / 观星 / 黑洞三模式），新增 `data\` 三张静态表与纯逻辑 `game_json / best_floor / statues / stargazing`、AutoFarm 识别器与动作流程、统一卡片式 `CardDialog` 参数窗（共 7 个脚本参数窗，新增 AutoFarm 模式与当前记录/清除记录）；同步技术说明、使用说明与 Obsidian 副本；未打包，消费型流程待实机验证。
+- **v1.04**（2026-12-28）：新增第 11 个脚本 AutoFarm（挂机首位、默认关闭，雕像 / 观星 / 黑洞三模式）：新增 `data\` 三张静态表与纯逻辑 `game_json / best_floor / statues / stargazing`、AutoFarm 识别器与动作流程、统一卡片式 `CardDialog` 参数窗（共 7 个脚本参数窗，新增 AutoFarm 运行模式与当前记录/清除记录）；雕像达标只通知并等待手动 Gild、星卡点击升级等级 +1 无二次确认、黑洞三槽用 Currencies 持有量数值反查且 Feed 二次确认暂只记录候选、Contract 点击即 1x 购买且轮询刷新、切层后游戏自动关闭主界面 Auto（脚本不额外检查/点击）；重出带 v1.04 徽章的四页截图与 `preview.png`；消费型流程（星卡购买、Contract 单次购买、黑洞 Feed 确认弹窗、Game JSON 真实导出、切层/切套装导航顺序）尚未实机验证。
+- **v1.03**（2026-12-27）：新增「工具」页（侧栏在脚本配置与设置之间）与第一个小工具「relics刷新」：卡片只有和脚本同款的启用开关 + `Your Average ≥ 1/[分母]` 设置（默认 15000，1–999999，改完即时保存同步引擎），`config.json` 新增 `tools.relics_refresh`（`enabled` / `average_denominator`，旧配置自动补默认）；开关打开后在挂机空档空闲时运行（无启用间隔脚本 / Event gift 沉寂 / 未启用 Event 的空闲；有间隔脚本到期、空档剩余不足 30 秒、暂停或停止时让出），流程为固定坐标零额外等待点击：菜单→Relics→Summary 读 Your Average（OCR）→未达标留在 Relics 页直接 Reroll→200 钻按钮点两次→Open All→轮询 Open All 按钮变暗判开箱结束→再读，直到 `1/N` 的 N ≤ 分母；达标或出错（OCR 连续 3 次读不出 / 开箱超时 120 秒）会强制截图留档并自动关闭开关写回配置；重出四页截图（版本徽章 v1.03，含工具页）。同日内部收敛与脚本元数据注册表：Event 模式/炸弹坐标/Essence 名单单一来源，10 个脚本的分支、说明、徽章、参数窗、模板要求、截图排除前缀与默认配置统一由 `iom_bs\script_registry.py` 派生（无界面与行为变化）。同日同版本重打包：Drone 燃料时间改为纯 RapidOCR（删除 `templates\digits`）；Lootbug 计数改为 RapidOCR 主用、`LootbugCounterDigits` 0~9 字模兜底（回退与不一致记日志）。
 - **v1.02**（2026-12-26）：新增界面暂停超时提醒与自动继续：界面手动暂停满 10 分钟托盘气泡提醒 1 次，满 20 分钟再提醒「10 秒后自动继续」并在 10 秒后自动继续（期间点继续/停止即取消）；`config.json` 新增 `pause_remind_minutes` / `pause_resume_minutes`（默认 10/10，0 = 关闭对应行为，上限 1440，改完重启生效）；`--ctl pause` 记为 AI 控制暂停（`source="ctl"`），不参与提醒/自动继续；托盘气泡点击可唤出主窗口。同步文档、Obsidian 副本并重出三页截图（版本徽章 v1.02）。2026-12-27 新增 Card 10/10 自动合成：Card 清理完本次提示框后自动进 Cards 页定位并合成本次出现的 10/10 卡牌，等自然动画结束后点屏继续并复核成品；不改脚本界面、不加配置开关。
 - **v1.01**（2026-12-25）：新增 Codes 自动兑换脚本（第 10 个脚本、间隔脚本第 4 个）：默认每 6 小时（⚙ 1–24 小时可调，重启按状态文件续期）读取 Wiki Codes 页 Reward Codes，首次启用全量试兑且只兑 Reward Codes 表；状态存 `logs\codes-state.json`，失败分支强制截图、日志以 `Codes ` 开头。依赖新增 `curl_cffi`，界面新增 Codes 脚本行与间隔参数窗（模板就绪 10/10），同步文档与三页截图。同日同版本重打包：已兑随机梗句归类（`Yes, you enter codes here`、`Nice try ;)`、`-1,000 runecrafting xp`）补入 `already`，首轮 3 条已兑码状态修正为 `already`；UI 元素表同步 Arcanist Altars `Drift` 解锁与 `Unlock Echo Altar` 解锁区。同日同版本重打包：修复历史日志脚本筛选（历史条目按行首前缀重建归属，引擎 `_item_tag` 与历史解析共用 `logbus.item_from_text`），并移除脚本筛选的「通用」选项。同日同版本重打包：日志页改按视图宽度自动换行并悬挂缩进（续行对齐时间戳右侧正文），视图由 `QPlainTextEdit` 换为 `QTextEdit`，修正时间戳正则恢复时间戳淡灰与行首脚本名粗体着色。
 - **v1.00**（2026-12-25）：IOM-BOT 全量重构落地（M0–M6）：PySide6 方案 B 界面、分层架构（contracts / infra / engine / ui）、调度与 9 脚本流程迁移、本地 git 发版、文档重写。同日 UI 视觉补强（同版本重打包）：副标题、彩色 chip、日志行号与脚本名粗体、状态胶囊/统计胶囊、侧栏图标与脚本徽标、卡片轻阴影，重出三页截图。同日根目录轻瘦身（同版本重打包）：打包入口移至 `tools\pack_entry.py`、图标移至 `iom_bs\assets\app.ico`、清理 `.ruff_cache\`。同日筛选框等下拉框箭头改版（同版本重打包）：去掉系统下拉方框，改用 `iom_bs\assets\chevron_down.svg` 细线圆角箭头。同日底部按钮对齐旧版（同版本重打包）：运行/暂停/正在停止时隐藏灰色「开始」，底部固定为主按钮（开始/暂停/继续）+ 停止两个按钮。同日 Bomb 参数窗改回旧版双栏操作（同版本重打包）：左栏 13 种炸弹点一下加入，右栏拖动排序 + 逐条删除，底部保留「共 N 发 / 清空列表 / 取消 / 保存」。同日 Bomb 拖动柄改为 `⠿`（与脚本配置页同款，同版本重打包）。同日脚本配置页拖动排序增加占位提示（同版本重打包）：虚线占位框 + 鼠标旁胶囊 + 底部实时位次提示。同日模板核对口径修正（同版本重打包）：`Store`、`Lootbug` 列入无需入口模板，模板就绪由 7/9 改为 9/9。同日侧栏与底部布局改版（同版本重打包）：侧栏改浅樱粉并通到窗口底部，底部状态条右移到主内容区下方；移除侧栏左下 ADB 卡片（ADB 连接与模板信息统一在脚本配置页右栏查看）。
