@@ -337,6 +337,7 @@ class EventScriptMixin:
             self._record_hits(name, got)
             self._log("%s 本轮完成（拾取 %d 个）" % (name, got))
         elif not self._stop_flag.is_set():
+            self._note_skip(name, "未拾取到")
             self._log("%s 本轮跳过" % name)
         self._maybe_stop_after(name, item, "已收完一轮，自动停止")
         return self._finish_action(name, done)

@@ -67,6 +67,10 @@ class RelicsToolMixin:
         非停止状态下结束都先退回主界面，交回间隔调度继续；返回结束原因。
         """
         reason = self._relics_refresh_loop(deadline, pause_base, yield_fn)
+        labels = {"done": "达标", "disabled": "已停用",
+                  "error": "失败", "yield": "进行中"}
+        if reason in labels:
+            self._note_gap("relics", labels[reason])
         if not self._stop_flag.is_set() and not self._round_invalid:
             self._back_to_main(quiet=True)
         return reason

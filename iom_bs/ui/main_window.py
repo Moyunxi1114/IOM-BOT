@@ -170,29 +170,6 @@ class MainWindow(QWidget):
             self._nav_group.addButton(btn)
             self._nav_buttons[key] = btn
             sl.addWidget(btn)
-
-        # 运行日志页专属：当前日志 / 历史日志
-        self._log_sub_box = QWidget(side)
-        ssl = QVBoxLayout(self._log_sub_box)
-        ssl.setContentsMargins(0, 10, 0, 0)
-        ssl.setSpacing(6)
-        sub_head = QLabel("日志视图", self._log_sub_box)
-        sub_head.setObjectName("SideHeading")
-        ssl.addWidget(sub_head)
-        self._sub_group = QButtonGroup(self)
-        self._sub_group.setExclusive(True)
-        self._sub_buttons = {}
-        for key, text in (("current", "当前日志"), ("history", "历史日志")):
-            btn = QPushButton(text, self._log_sub_box)
-            btn.setObjectName("SideSubBtn")
-            btn.setCheckable(True)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(lambda _c=False, k=key: self._on_sub_changed(k))
-            self._sub_group.addButton(btn)
-            self._sub_buttons[key] = btn
-            ssl.addWidget(btn)
-        self._sub_buttons["current"].setChecked(True)
-        sl.addWidget(self._log_sub_box)
         sl.addStretch(1)
 
         lay.addWidget(side)
@@ -286,17 +263,12 @@ class MainWindow(QWidget):
         self._current_page = key
         for k, btn in self._nav_buttons.items():
             btn.setChecked(k == key)
-        self._log_sub_box.setVisible(key == "log")
         page = self._pages[key]
         if hasattr(page, "on_shown"):
             page.on_shown()
 
-    def _on_sub_changed(self, key: str):
-        self._pages["log"].set_mode(key)
-
     def show_log_page(self):
         """从「最近识别」跳转到运行日志页（并切到当前日志）。"""
-        self._sub_buttons["current"].setChecked(True)
         self._pages["log"].set_mode("current")
         self._switch_page("log")
 

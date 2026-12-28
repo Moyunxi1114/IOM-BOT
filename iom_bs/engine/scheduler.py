@@ -48,6 +48,46 @@ from .tools import RelicsToolMixin
 # 每次进入间隔只执行一遍的间隔脚本（下一次间隔重新允许执行）
 GAP_ONCE_ITEMS = {ARCANIST_ITEM}
 
+# 空档小结固定字段顺序（其余脚本按登记顺序追加在后）
+GAP_SUMMARY_ORDER = ("Arcanist", "relics", "Event")
+
+
+def format_minutes(seconds: float) -> str:
+    """秒换算成分钟文本：整数不带 .0（15 / 7.6）。"""
+    text = "%.1f" % (max(0.0, float(seconds)) / 60.0)
+    return text[:-2] if text.endswith(".0") else text
+
+
+def round_summary_text(round_no: int, completed: int, total: int, skips,
+                       hits: int, gifts: int, seconds: float) -> str:
+    """轮次小结文案：完成/跳过（含短原因）/命中/gift/用时。"""
+    skips = [str(s) for s in (skips or []) if str(s)]
+    skipped = len(skips)
+    detail = "、".join(dict.fromkeys(skips))
+    skip_part = "跳过 %d" % skipped
+    if detail:
+        skip_part += "（%s）" % detail
+    sep = "" if detail else " "
+    return ("第 %d 轮小结：完成 %d/%d · %s%s· 命中 %d · gift %d · 用时 %s 分钟"
+            % (round_no, max(0, completed), max(0, total), skip_part, sep,
+               max(0, int(hits)), max(0, int(gifts)), format_minutes(seconds)))
+
+
+def gap_summary_text(notes: dict[str, str], event_enabled: bool, event_total: int,
+                     seconds: float) -> str:
+    """空档小结文案：已知字段按固定顺序（Arcanist→relics→Event），其余按登记顺序。"""
+    values = dict(notes or {})
+    if event_enabled and "Event" not in values:
+        values["Event"] = "Event 拾取 %d" % max(0, int(event_total))
+    parts = [values[key] for key in GAP_SUMMARY_ORDER
+             if key in values and values[key]]
+    parts.extend(val for key, val in values.items()
+                 if key not in GAP_SUMMARY_ORDER and val)
+    if not parts:
+        parts.append("无间隔脚本触发")
+    parts.append("用时 %s 分钟" % format_minutes(seconds))
+    return "空档小结：" + " · ".join(parts)
+
 
 def build_runtime_config(cfg) -> dict:
     """把 Config 转成 Engine 运行期配置（items 为合并用户选项后的基准几何）。"""
@@ -134,6 +174,12 @@ class Engine(
         self._round_invalid = False
         # 本次挂机已达标/出错停用过的工具（用户重新打开开关时清掉）
         self._tools_done = set()
+        # 轮次/空档小结统计（只在引擎线程读写；每轮/每空档入口清零）
+        self._round_skips = {}
+        self._round_pause_base = 0.0
+        self._round_hits_base = 0
+        self._round_gift_base = 0
+        self._gap_notes = {}
         engine_cfg = config.get("engine") or {}
         self._state = RunState(shot_dir=CARD_SHOT_DIR,
                                adb_serial=str(engine_cfg.get("adb_serial") or ""))
@@ -152,6 +198,26 @@ class Engine(
 
     def _note_gift(self):
         self._state.note_gift()
+
+    def _note_skip(self, name, reason):
+        """登记一条本轮跳过（按脚本名去重，同名覆盖）：供轮次小结。"""
+        reason = " ".join(str(reason or "").split())[:20] or "跳过"
+        key = str(name or "")
+        prefix = (key + " ") if key else ""
+        self._round_skips[key] = prefix + reason
+
+    def _note_gap(self, tag, text):
+        """登记空档脚本结论（同名覆盖取最后一次，空档小结按固定顺序拼接）。
+
+        text 为不含脚本名的短结论（如「达标」「Dense→Jagged」），这里统一加上
+        「脚本名 」前缀后保存。
+        """
+        if text:
+            tag = str(tag)
+            text = str(text)
+            if not text.startswith(tag + " "):
+                text = "%s %s" % (tag, text)
+            self._gap_notes[tag] = text
 
     def snapshot(self) -> RunSnapshot:
         """给界面用的只读快照，只返回标量/小字符串，不阻塞识别线程。"""
@@ -730,6 +796,7 @@ class Engine(
                 return True
             if state is None:
                 self._log("%s 开始前截不到图，这一项先跳过" % label)
+                self._note_skip(label, "截不到图")
                 return False
             where = self._STATE_CN.get(state, state)
             # 上一项刚点完，面板/页面可能还在收尾（Lootbug 买完正在关面板），
@@ -754,6 +821,7 @@ class Engine(
             self._recovery.guard_foreground(label)
             if not self._device.game_foreground():
                 self._log("%s 开始前拉不回游戏，这一项先跳过" % label)
+                self._note_skip(label, "拉不回游戏")
                 return False
             # 拉回来就说明被外部打扰过：本项不在这儿接着跑，
             # 交给主循环把这轮作废、从第一个勾选的脚本重新来
@@ -765,6 +833,7 @@ class Engine(
         if self._round_invalid:
             return False
         self._log("%s 开始前没能退回主界面，这一项先跳过" % label)
+        self._note_skip(label, "没退回主界面")
         return False
 
     # ---------- 间隔（空档）调度 ----------
@@ -900,10 +969,12 @@ class Engine(
         return self._gap_wait(min(0.5, max(
             0.05, self._gap_remaining(deadline, pause_base))))
 
-    def _finish_gap_cycle(self, event_ran, event_total):
+    def _finish_gap_cycle(self, event_ran, event_total, gap_note=""):
         self._set_current(None, None)
         if event_ran and not self._round_invalid:
             self._log("空档结束，本次活动共拾取 %d 个" % event_total)
+        if gap_note and not self._stop_flag.is_set() and not self._round_invalid:
+            self._log(gap_note)
         if not self._stop_flag.is_set() and not self._round_invalid:
             self._back_to_main(quiet=True)
         return not self._stop_flag.is_set()
@@ -912,6 +983,7 @@ class Engine(
                        announce=True):
         """执行间隔调度：其他间隔脚本优先，Event 持续填补空档。"""
         start_names = self._enabled_gap_names()
+        self._gap_notes = {}
         self._state_update(phase=("gap_scripts" if start_names else "gap_wait"))
         self._set_current(None, None)
         if start_names and announce:
@@ -1066,7 +1138,13 @@ class Engine(
             if not self._gap_short_wait(deadline, pause_base):
                 break
 
-        return self._finish_gap_cycle(event_ran, event_total)
+        gap_note = ""
+        if not self._stop_flag.is_set() and not self._round_invalid:
+            used = max(0.0, float(seconds) - self._gap_remaining(deadline, pause_base))
+            gap_note = gap_summary_text(
+                self._gap_notes, EVENT_ITEM in start_names or event_ran,
+                event_total, used)
+        return self._finish_gap_cycle(event_ran, event_total, gap_note)
 
     # ---------- 启动准备 ----------
     def _restore_codes_gate(self):
@@ -1175,6 +1253,10 @@ class Engine(
     def _begin_main_round(self, state):
         """一轮真正开始：重置轮起点，并清掉上一轮和空档的冻结计数。"""
         state.round_started = time.monotonic()
+        self._round_pause_base = self._paused_total_seconds()
+        self._round_hits_base = sum(self.hits.values())
+        self._round_gift_base = int(self._state.get("gift_total", 0) or 0)
+        self._round_skips = {}
         self._recovery.reset_freeze()
         self._cur_name = None
         self._clear_gap(phase="main", last_error="",
@@ -1191,7 +1273,20 @@ class Engine(
         self._recovery.reset_freeze()
         state.rounds += 1
         self._state_update(rounds_completed=state.rounds)
+        self._set_current(None, None)
         self._log("第 %d 轮结束（%s）" % (state.rounds, reason))
+        done_count = len(state.done)
+        skips = list(self._round_skips.values())
+        skipped = len(skips)
+        completed = max(0, done_count - skipped)
+        total = max(done_count, int(self._state.get("round_total", 0) or 0))
+        hits = max(0, sum(self.hits.values()) - self._round_hits_base)
+        gifts = max(0, int(self._state.get("gift_total", 0) or 0)
+                    - self._round_gift_base)
+        used = (time.monotonic() - state.round_started
+                - (self._paused_total_seconds() - self._round_pause_base))
+        self._log(round_summary_text(state.rounds, completed, total,
+                                     skips, hits, gifts, used))
         # 每轮现读：执行间隔运行中修改也会生效；间隔脚本按当前分支配置动态调度
         gap_secs = self._gap_seconds_now()
         if gap_secs > 0:
@@ -1212,7 +1307,10 @@ class Engine(
                 self._consume_commands()
                 if self._round_invalid:
                     return True
-                if self._gap_remaining(deadline, pause_base) <= 0:
+                remain = self._gap_remaining(deadline, pause_base)
+                if remain <= 0:
+                    used = max(0.0, float(gap_secs) - remain)
+                    self._log(gap_summary_text({}, False, 0, used))
                     return True
                 names = self._enabled_gap_names()
                 if names:
@@ -1303,6 +1401,7 @@ class Engine(
         elif item_timeout > 0 and now - self._cur_since > item_timeout:
             self._log("%s 超过 %.0f 秒没搞定，跳过它先跑下一个"
                       % (current, item_timeout))
+            self._note_skip(current, "超时")
             state.done.add(current)
             self._set_current(None, None)
             return True
@@ -1480,8 +1579,10 @@ class Engine(
                 if name == "Drone":
                     # 那个图标只在煤满时才冒出来，没见到说明还没满，不是出错
                     self._log("Drone 煤没满，本轮跳过")
+                    self._note_skip(name, "煤没满")
                 else:
                     self._log("未识别到 %s，本轮跳过" % name)
+                    self._note_skip(name, "未识别到")
                 done.add(name)
                 return {"status": "skipped", "attempted": False}
             return {"status": "not_ready", "attempted": False}

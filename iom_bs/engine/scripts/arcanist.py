@@ -67,6 +67,7 @@ class ArcanistScriptMixin:
 
     def _run_arcanist_essence(self, name, item):
         """Arcanist 脚本：读 Satchel Essence 数量 → 切到最少的一种并复核 → 回主界面。"""
+        self._note_gap("Arcanist", "本次跳过")
         if not self._recovery.guard_foreground(name):
             return False
         self._state_update(step_total=6, step_index=1, step_label="打开奥术背包")
@@ -149,6 +150,7 @@ class ArcanistScriptMixin:
         cur_name = (ESSENCE_NAMES[cur_idx]
                     if cur_idx < len(ESSENCE_NAMES) else str(cur_idx))
         if cur_idx == best_idx:
+            self._note_gap("Arcanist", "保持 %s" % cur_name)
             self._log("%s 当前已是数量最少的 %s（%s），保持不变"
                       % (name, cur_name, best_raw or best_value))
             self._state_update(step_index=6)
@@ -203,6 +205,7 @@ class ArcanistScriptMixin:
             self._back_to_main(quiet=True)
             return False
         self._state_update(step_index=5, step_label="复核并返回主界面")
+        self._note_gap("Arcanist", "%s→%s" % (cur_name, target_name))
         self._log("%s 已切换到数量最少的 %s（%s）"
                   % (name, target_name, best_raw or best_value))
         self._record_hits(name, 1)

@@ -1,10 +1,14 @@
 # -*- coding: utf-8 -*-
-"""运行日志页：工具行 + 着色日志视图 + 右栏「最新提示框」「日志统计」。
+"""运行日志页：页头 + 单行工具卡 + 着色日志视图 + 右栏「最新提示框」「日志统计」。
 
-- 工具行：脚本筛选（全部/各脚本）、card/gift/异常三 chip（单选可取消）、
-  精简、搜索（不区分大小写，`|` 多词 OR，显示命中行数）、清空（仅当前日志视图）、
-  清除（仅历史日志视图，确认弹窗）、自动滚动。
-- 历史日志：列出 logs/run-YYYYMMDD.log，可「全部历史（合并）」或单日；每 5 秒增量读取。
+- 工具卡单行：脚本筛选（全部/各脚本）、card/gift/异常三 chip（单选可取消）、
+  搜索（不区分大小写，`|` 多词 OR，显示命中行数）。
+- 日志卡标题行：左侧「当前日志/历史日志」切换胶囊、「精简/详细」切换胶囊、
+  历史日期下拉（仅历史模式，全部历史（合并）/单日）；右侧「清空」（当前日志视图）/
+  「清除」（历史日志视图，确认弹窗，只清显示）、「自动滚动」、行数。
+- 精简进度：只按 LogEntry.kind 白名单（小结/启停/异常/gift 拾取/card 标红）筛选，
+  脚本与 chip 筛选置灰并忽略，搜索仍生效。
+- 历史日志：列出 logs/run-YYYYMMDD.log，每 5 秒增量读取。
 - 右栏：最新提示框（只扫 Card 提示框截图，228×86 等比，5 秒轮询签名不变不解码）与
   15 分钟日志统计（暂停/清空视图不清统计，按墙钟过期）。
 """
@@ -117,6 +121,7 @@ class LogPage(QWidget):
         self.cfg = cfg
         self.model = LogModel()
         self._mode = "current"           # current / history
+        self._compact = False            # False=详细（完整日志），True=精简（精简进度）
         self._history = HistoryLog(LOGS_DIR)
         self._history_entries: list[LogEntry] = []
         self._history_value = "__all__"  # 当前选择：__all__ 或文件全路径
@@ -131,6 +136,7 @@ class LogPage(QWidget):
         self._build_ui()
         self._script_combo.setCurrentIndex(0)
         self._on_script_changed(0)
+        self._apply_compact_ui()
         self.set_mode("current")
 
         self._stats_timer = QTimer(self)
@@ -164,7 +170,7 @@ class LogPage(QWidget):
         title = QLabel("运行日志", self)
         title.setObjectName("PageTitle")
         title_row.addWidget(title)
-        self._mode_hint = QLabel("当前日志 · 实时刷新", self)
+        self._mode_hint = QLabel("实时刷新", self)
         self._mode_hint.setObjectName("Faint")
         title_row.addWidget(self._mode_hint, 0, Qt.AlignmentFlag.AlignBottom)
         title_row.addStretch(1)
@@ -174,22 +180,20 @@ class LogPage(QWidget):
         head.addWidget(subtitle)
         left.addLayout(head)
 
-        # ---- 工具行（两行，白卡容器）
+        # ---- 工具卡（单行：脚本下拉 + 三 chip + 搜索框）
         tool_card = QWidget(self)
         tool_card.setObjectName("ToolCard")
         tool_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        toolbar = QVBoxLayout(tool_card)
+        toolbar = QHBoxLayout(tool_card)
         toolbar.setContentsMargins(12, 8, 12, 8)
         toolbar.setSpacing(6)
-        row1 = QHBoxLayout()
-        row1.setSpacing(6)
         self._script_combo = QComboBox(self)
         self._script_combo.addItem("全部脚本", None)
         for name in ITEM_NAMES:
             self._script_combo.addItem(name, name)
         self._script_combo.setFixedWidth(150)
         self._script_combo.currentIndexChanged.connect(self._on_script_changed)
-        row1.addWidget(self._script_combo)
+        toolbar.addWidget(self._script_combo)
 
         self._chips = {}
         for key, text in (("card", "card"), ("gift", "gift"), ("warn", "异常")):
@@ -197,54 +201,57 @@ class LogPage(QWidget):
             chip.setProperty("kind", key)
             chip.clicked.connect(lambda _c=False, k=key: self._on_chip(k))
             self._chips[key] = chip
-            row1.addWidget(chip)
+            toolbar.addWidget(chip)
 
-        self._compact_btn = QPushButton("精简", self)
-        self._compact_btn.setObjectName("ToolBtn")
-        self._compact_btn.setCheckable(True)
-        self._compact_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._compact_btn.setToolTip("只看结果行、轮次小结、开始/暂停/停止与异常")
-        self._compact_btn.toggled.connect(self._on_compact_toggled)
-        row1.addWidget(self._compact_btn)
-
-        self._auto_btn = QPushButton("自动滚动", self)
-        self._auto_btn.setObjectName("ToolBtn")
-        self._auto_btn.setCheckable(True)
-        self._auto_btn.setChecked(True)
-        self._auto_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        row1.addWidget(self._auto_btn)
-        row1.addStretch(1)
-        toolbar.addLayout(row1)
-
-        row2 = QHBoxLayout()
-        row2.setSpacing(6)
+        toolbar.addStretch(1)
         self._search = QLineEdit(self)
-        self._search.setPlaceholderText("搜索日志（不区分大小写，多词用 | 分隔）")
+        self._search.setPlaceholderText("搜索日志（多词用 | 分隔）")
         self._search.setClearButtonEnabled(True)
+        self._search.setFixedWidth(280)
         self._search.textChanged.connect(self._on_search_changed)
-        row2.addWidget(self._search, 1)
+        toolbar.addWidget(self._search)
+        left.addWidget(tool_card)
+
+        log_card = Card("运行日志", self, icon="\uE8A5")
+        self._view_btn = QPushButton("当前日志", self)
+        self._view_btn.setObjectName("TitlePill")
+        self._view_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._view_btn.clicked.connect(self._toggle_mode)
+        log_card.add_title_left(self._view_btn)
+
+        self._compact_btn = QPushButton("详细", self)
+        self._compact_btn.setObjectName("TitlePill")
+        self._compact_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._compact_btn.clicked.connect(self._toggle_compact)
+        log_card.add_title_left(self._compact_btn)
+
+        self._history_combo = QComboBox(self)
+        self._history_combo.setFixedWidth(176)
+        self._history_combo.currentIndexChanged.connect(self._on_history_combo_changed)
+        log_card.add_title_left(self._history_combo)
+        self._history_combo.setVisible(False)
 
         self._clear_btn = QPushButton("清空", self)
         self._clear_btn.setObjectName("ToolBtn")
         self._clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._clear_btn.setToolTip("清空当前日志视图（不删日志文件，不清统计与最近识别）")
         self._clear_btn.clicked.connect(self._on_clear_current)
-        row2.addWidget(self._clear_btn)
+        log_card.add_title_widget(self._clear_btn)
 
-        self._clear_history_btn = QPushButton("清除历史视图", self)
+        self._clear_history_btn = QPushButton("清除", self)
         self._clear_history_btn.setObjectName("ToolBtn")
         self._clear_history_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._clear_history_btn.setToolTip("清空历史日志视图（不删磁盘日志文件）")
         self._clear_history_btn.clicked.connect(self._on_clear_history)
-        row2.addWidget(self._clear_history_btn)
+        log_card.add_title_widget(self._clear_history_btn)
 
-        self._history_combo = QComboBox(self)
-        self._history_combo.setFixedWidth(170)
-        self._history_combo.currentIndexChanged.connect(self._on_history_combo_changed)
-        row2.addWidget(self._history_combo)
-        toolbar.addLayout(row2)
-        left.addWidget(tool_card)
+        self._auto_btn = QPushButton("自动滚动", self)
+        self._auto_btn.setObjectName("ToolBtn")
+        self._auto_btn.setCheckable(True)
+        self._auto_btn.setChecked(True)
+        self._auto_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        log_card.add_title_widget(self._auto_btn)
 
-        log_card = Card("运行日志", self, icon="\uE8A5")
         self._match_label = QLabel("共 0 行", self)
         self._match_label.setObjectName("Faint")
         log_card.add_title_widget(self._match_label)
@@ -353,8 +360,22 @@ class LogPage(QWidget):
             self.model.set_chip(None)
         self._rebuild_view()
 
-    def _on_compact_toggled(self, checked: bool):
-        self.model.set_compact(checked)
+    def _apply_compact_ui(self):
+        compact = self._compact
+        self._compact_btn.setText("精简" if compact else "详细")
+        self._compact_btn.setToolTip(
+            "当前显示精简进度，点击查看完整日志" if compact
+            else "当前显示完整日志，点击切到精简进度")
+        for widget in (self._script_combo, *self._chips.values()):
+            widget.setEnabled(not compact)
+
+    def _toggle_mode(self):
+        self.set_mode("history" if self._mode == "current" else "current")
+
+    def _toggle_compact(self):
+        self._compact = not self._compact
+        self.model.set_compact(self._compact)
+        self._apply_compact_ui()
         self._rebuild_view()
 
     def _on_search_changed(self, text: str):
@@ -445,24 +466,22 @@ class LogPage(QWidget):
                 total = len(self.model._records)
                 for entry in shown:
                     self._insert_entry(entry, cursor)
-                self._set_count(len(shown), total, history=False)
+                self._set_count(len(shown), total)
             else:
                 shown = [e for e in self._history_entries if self.model.matches(e)]
                 for entry in shown:
                     self._insert_entry(entry, cursor)
-                self._set_count(len(shown), len(self._history_entries), history=True)
+                self._set_count(len(shown), len(self._history_entries))
             cursor.endEditBlock()
         finally:
             self._view.setUpdatesEnabled(True)
         self._scroll_to_bottom()
 
-    def _set_count(self, shown: int, total: int, history: bool):
+    def _set_count(self, shown: int, total: int):
         if shown == total:
             text = "共 %d 行" % total
         else:
             text = "命中 %d 行 / 共 %d 行" % (shown, total)
-        if history:
-            text = "历史 · " + text
         self._match_label.setText(text)
 
     # ------------------------------------------------------------ 实时日志入口
@@ -476,8 +495,7 @@ class LogPage(QWidget):
             for entry in entries:
                 if self.model.matches(entry):
                     self._insert_entry(entry)
-            self._set_count(len(self.model.filtered()), len(self.model._records),
-                            history=False)
+            self._set_count(len(self.model.filtered()), len(self.model._records))
             self._scroll_to_bottom()
         self._refresh_stats()
 
@@ -487,7 +505,9 @@ class LogPage(QWidget):
         key = key if key in ("current", "history") else "current"
         self._mode = key
         current = key == "current"
-        self._mode_hint.setText("当前日志 · 实时刷新" if current else "历史日志 · 每 5 秒增量刷新")
+        self._view_btn.setText("当前日志" if current else "历史日志")
+        self._view_btn.setToolTip("点击切换到历史日志" if current else "点击切换到当前日志")
+        self._mode_hint.setText("实时刷新" if current else "每 5 秒增量刷新")
         self._clear_btn.setVisible(current)
         self._clear_history_btn.setVisible(not current)
         self._history_combo.setVisible(not current)
@@ -547,7 +567,8 @@ class LogPage(QWidget):
         out: list[LogEntry] = []
         if len(self._history_sources()) > 1:
             out.append(LogEntry(stamp="", text="", item="", tag="back", category="normal",
-                                line="──── %s ────" % os.path.basename(path)))
+                                line="──── %s ────" % os.path.basename(path),
+                                kind="detail"))
         out.extend(self._history.refresh(path))
         return out
 
@@ -573,7 +594,7 @@ class LogPage(QWidget):
             if self.model.matches(entry):
                 self._insert_entry(entry)
         self._set_count(sum(1 for e in self._history_entries if self.model.matches(e)),
-                        len(self._history_entries), history=True)
+                        len(self._history_entries))
         self._scroll_to_bottom()
 
     # ------------------------------------------------------------ 日志统计

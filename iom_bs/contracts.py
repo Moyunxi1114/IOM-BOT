@@ -85,6 +85,7 @@ class LogEntry:
     tag: str | None     # 着色标签：card / hot / gift / unread / warn / round / back / None
     category: str       # 统计分类：ok / warn / normal
     line: str           # 含时间戳的完整行（写文件/历史日志同形）
+    kind: str = ""      # 语义类型：summary / lifecycle / abnormal / gift / hot / skip / result / detail
 
 
 # ---------------------------------------------------------------- 命令

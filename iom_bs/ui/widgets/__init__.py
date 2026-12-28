@@ -59,6 +59,7 @@ class Card(QFrame):
         self._lay.setSpacing(8)
         self._title_row = None
         self._title_label = None
+        self._title_stretch_at = 0
         if title:
             self._title_row = QHBoxLayout()
             self._title_row.setSpacing(6)
@@ -72,6 +73,7 @@ class Card(QFrame):
             self._title_label.setObjectName("CardTitle")
             self._title_row.addWidget(self._title_label)
             self._title_row.addStretch(1)
+            self._title_stretch_at = self._title_row.count() - 1
             self._lay.addLayout(self._title_row)
 
     def add(self, widget: QWidget, stretch: int = 0):
@@ -83,8 +85,16 @@ class Card(QFrame):
         return layout
 
     def add_title_widget(self, widget: QWidget):
+        """标题行右侧追加控件（拉伸空白之后）。"""
         if self._title_row is not None:
             self._title_row.addWidget(widget)
+        return widget
+
+    def add_title_left(self, widget: QWidget):
+        """标题行左侧追加控件（标题之后、拉伸空白之前）。"""
+        if self._title_row is not None:
+            self._title_row.insertWidget(self._title_stretch_at, widget)
+            self._title_stretch_at += 1
         return widget
 
 

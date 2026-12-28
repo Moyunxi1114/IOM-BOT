@@ -27,6 +27,7 @@ class BombScriptMixin:
                               int(round(py * self._viewport.ky)), n))
             if not cells:
                 self._log("%s 本轮跳过：炸弹列表为空" % name)
+                self._note_skip(name, "炸弹列表为空")
                 return 0
         else:
             cells = [(int(c[0]), int(c[1]), "") for c in (item.get("cells") or [])]
@@ -57,6 +58,7 @@ class BombScriptMixin:
                 self._recovery.note_frozen(before_fp, self._device.fingerprint(after_frame),
                                   "点炸弹面板开关")
                 self._log("%s 本轮跳过：打不开炸弹面板" % name)
+                self._note_skip(name, "打不开面板")
                 return 0
 
         fired = 0
@@ -84,12 +86,14 @@ class BombScriptMixin:
             restarts += 1
             if restarts > BOMB_PANEL_RETRIES:
                 self._log("%s 中断：炸弹面板反复被关闭，本轮跳过" % name)
+                self._note_skip(name, "面板反复被关闭")
                 return fired
             self._log("%s 发射后炸弹面板不在，重新打开并从第 1 枚重新开始" % name)
             self._click(toggle[0], toggle[1])
             hit, _frame = self._poll_frame(panel_open, 0.8)
             if not hit:
                 self._log("%s 中断：发射后打不开炸弹面板，本轮跳过" % name)
+                self._note_skip(name, "发射后打不开面板")
                 return fired
             i = 0
             fired = 0

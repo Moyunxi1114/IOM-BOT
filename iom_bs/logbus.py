@@ -3,6 +3,12 @@
 
 分类/着色/过滤是与界面无关的纯规则（沿用 v1 main.py 口径），界面只消费
 LogEntry；引擎线程调用 publish()，界面线程定时 drain()。
+
+日志 kind 语义类型（写入时由 classify_kind 一次算好，界面筛选只认字段，
+不再扫描日志文案关键词；新增脚本日志接入规则见 docs/技术说明.md §5）：
+summary（轮次/空档小结）> lifecycle（启停/引擎节点）> abnormal（异常）
+> gift（gift 拾取）> hot（card 标红）> skip（正常跳过）> result（成功结果）
+> detail（其余过程行）；前五类进精简视图（白名单在 ui/log_model.py）。
 """
 
 from __future__ import annotations
@@ -34,6 +40,11 @@ WARN_WORDS = ("没能退回", "没进到活动页",
               "失败", "ADB 已断开", "没打开")
 
 
+# 启停/引擎节点关键词（精简视图保留）
+LIFECYCLE_KEYWORDS = ("识别引擎已启动", "识别引擎已停止",
+                      "已自动继续运行", "暂停已满")
+
+
 def is_card_hot_line(line):
     """card 里两种值得单独标红的：碎片凑满 (10/10)、挖到卡片 You found … Card!"""
     if "[card]" not in line:
@@ -52,6 +63,8 @@ def log_tag(line):
         if "文字未识别" in line:
             return "unread"
         return "hot" if is_card_hot_line(line) else "card"
+    if "小结" in line:
+        return "round"
     if any(word in line for word in WARN_WORDS):
         return "warn"
     if "轮结束" in line or "空档结束" in line or "执行间隔" in line:
@@ -83,15 +96,39 @@ def is_success_entry(text):
     return bool(re.search(r"命中\s+.+?已点击", raw))
 
 
-def classify_entry(raw, item=""):
-    """单次分类原始日志：返回 (category, tag)。
+def classify_kind(text, category, tag):
+    """语义类型（日志写入时判定一次，优先级从高到低）：
+    gift → hot → summary → lifecycle → abnormal → skip → result → detail。
+    扩展或新增脚本日志接入只能改这里（同步 COMPACT_KINDS 与 docs/技术说明.md §5）。
+    """
+    if tag == "gift":
+        return "gift"
+    if tag == "hot":
+        return "hot"
+    if "小结" in text:
+        return "summary"
+    if any(word in text for word in LIFECYCLE_KEYWORDS):
+        return "lifecycle"
+    if category == "warn":
+        return "abnormal"
+    if "跳过" in text:
+        return "skip"
+    if category == "ok":
+        return "result"
+    return "detail"
 
-    category 供 15 分钟统计：ok / warn / normal；tag 供着色与 chip 筛选。
+
+def classify_entry(raw, item=""):
+    """单次分类原始日志：返回 (category, tag, kind)。
+
+    category 供 15 分钟统计：ok / warn / normal；tag 供着色与 chip 筛选；
+    kind 供视图语义筛选（精简白名单见 ui/log_model.py）。
     """
     text = str(raw or "")
     abnormal = is_abnormal_entry(text)
     category = "warn" if abnormal else ("ok" if is_success_entry(text) else "normal")
-    return category, log_tag(text)
+    tag = log_tag(text)
+    return category, tag, classify_kind(text, category, tag)
 
 
 def line_matches_filter(line, kw, terms):
@@ -196,7 +233,7 @@ class LogBus:
         stamp_full = time.strftime("%Y-%m-%d %H:%M:%S")
         stamp = stamp_full[11:]
         line = "[%s] %s" % (stamp_full, text)
-        category, tag = classify_entry(text, item)
+        category, tag, kind = classify_entry(text, item)
         if self._log_fp is not None:
             try:
                 self._log_fp.write(line + "\n")
@@ -204,7 +241,7 @@ class LogBus:
             except Exception:
                 pass
         self._queue.append(LogEntry(stamp=stamp, text=text, item=item, tag=tag,
-                                    category=category, line=line))
+                                    category=category, line=line, kind=kind))
 
     def drain(self) -> list[LogEntry]:
         """取走并清空当前待消费的日志（界面线程调用）。"""

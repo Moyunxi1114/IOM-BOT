@@ -144,16 +144,6 @@ def build_qss(t: Theme = THEME) -> str:
         background: {t.sidebar_active_bg}; color: {t.sidebar_active_text};
         border-color: #F8CEDC;
     }}
-    QPushButton#SideSubBtn {{
-        border: 1px solid transparent; border-radius: 12px; text-align: left;
-        padding: 7px 14px; color: {t.sidebar_text};
-        background: rgba(240,99,154,0.10); font-size: {t.fs_body}px;
-    }}
-    QPushButton#SideSubBtn:hover {{ background: rgba(240,99,154,0.18); }}
-    QPushButton#SideSubBtn:checked {{
-        background: {t.sidebar_active_bg}; color: {t.sidebar_active_text};
-        border-color: #F8CEDC;
-    }}
 
     QWidget#Card {{
         background: {t.card}; border: 1px solid {t.card_border};
@@ -220,6 +210,12 @@ def build_qss(t: Theme = THEME) -> str:
     }}
     QPushButton#SoftBtn:hover {{ background: #FFD5E6; }}
     QPushButton#SoftBtn:disabled {{ background: {t.grey}; color: {t.text_faint}; }}
+    QPushButton#TitlePill {{
+        background: {t.grey}; color: {t.text};
+        border: none; border-radius: 13px; padding: 4px 14px;
+        font-size: {t.fs_body}px; font-weight: 600;
+    }}
+    QPushButton#TitlePill:hover {{ background: {t.grey_hover}; }}
     QPushButton#ChipBtn {{
         border: 1px solid transparent; border-radius: 13px; padding: 4px 14px;
         font-size: {t.fs_body}px; font-weight: 600; background: {t.grey}; color: {t.text_dim};
@@ -231,6 +227,10 @@ def build_qss(t: Theme = THEME) -> str:
     QPushButton#ChipBtn[kind="card"]:checked {{ background: {t.chip_card_on}; color: #FFFFFF; }}
     QPushButton#ChipBtn[kind="gift"]:checked {{ background: {t.chip_gift_on}; color: #FFFFFF; }}
     QPushButton#ChipBtn[kind="warn"]:checked {{ background: {t.chip_warn_on}; color: #FFFFFF; }}
+    QPushButton#ChipBtn:disabled, QPushButton#ChipBtn[kind="card"]:disabled,
+    QPushButton#ChipBtn[kind="gift"]:disabled, QPushButton#ChipBtn[kind="warn"]:disabled {{
+        background: {t.grey}; color: {t.text_faint};
+    }}
 
     QTextEdit#LogView {{
         background: {t.log_bg}; border: none;
@@ -247,6 +247,7 @@ def build_qss(t: Theme = THEME) -> str:
     QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
         border-color: {t.primary};
     }}
+    QComboBox:disabled {{ background: {t.input_bg}; color: {t.text_faint}; border-color: {t.input_border}; }}
     QComboBox {{
         padding-right: 30px;
     }}

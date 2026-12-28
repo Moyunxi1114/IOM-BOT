@@ -29,6 +29,7 @@ class SequenceScriptMixin:
                 self._log("%s 本轮完成（%d 步，用时 %.1f 秒）"
                           % (name, len(item.get("sequence") or []), cost))
         elif not self._stop_flag.is_set():
+            self._note_skip(name, self._step_fail or "步骤失败")
             self._log("%s 本轮跳过%s"
                       % (name, ("：" + self._step_fail)
                          if self._step_fail else ""))

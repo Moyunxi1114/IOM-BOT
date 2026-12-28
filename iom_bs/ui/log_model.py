@@ -19,21 +19,16 @@ MAX_LOG_LINES = 2000
 STATS_WINDOW_SECONDS = 15 * 60
 HISTORY_TAIL_BYTES = 256 * 1024
 
-# 精简模式保留的关键词（结果行由 category 判定：ok / warn 都算结果；这里收轮次小结与启停）
-COMPACT_KEYWORDS = (
-    "轮结束", "本轮完成", "空档结束", "执行间隔", "开始运行", "开始挂机",
-    "已暂停", "继续运行", "暂停", "继续", "停止", "引擎", "空档", "gift",
-)
+# 精简进度视图保留的日志语义类型（判定见 logbus.classify_kind，接入规则见 docs/技术说明.md §5）
+COMPACT_KINDS = frozenset({"summary", "lifecycle", "abnormal", "gift", "hot"})
 
 _STAMP_RE = re.compile(r"^\[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})\]\s?(.*)$")
 _LOG_NAME_RE = re.compile(r"run-\d{8}\.log")
 
 
 def is_compact_entry(entry: LogEntry) -> bool:
-    """精简模式：异常/成功结果行 + 轮次小结 + 开始暂停停止 + 空档与 gift。"""
-    if entry.category in ("ok", "warn"):
-        return True
-    return any(word in entry.text for word in COMPACT_KEYWORDS)
+    """精简进度：只看写入时算好的 kind 白名单，不再扫描日志文案关键词。"""
+    return entry.kind in COMPACT_KINDS
 
 
 def parse_search_terms(keyword: str) -> list[str]:
@@ -111,18 +106,20 @@ class LogModel:
         self.search = keyword or ""
 
     def matches(self, entry: LogEntry) -> bool:
-        if self.script:
-            if entry.item != self.script:
-                tag = "[%s]" % self.script.lower()
-                if tag not in entry.line.lower():
-                    return False
-        if self.chip:
-            kw = CHIP_FILTERS[self.chip]
-            terms = [t.strip().lower() for t in kw.split("|") if t.strip()]
-            if not line_matches_filter(entry.line, kw, terms):
+        if self.compact:
+            if not is_compact_entry(entry):
                 return False
-        if self.compact and not is_compact_entry(entry):
-            return False
+        else:
+            if self.script:
+                if entry.item != self.script:
+                    tag = "[%s]" % self.script.lower()
+                    if tag not in entry.line.lower():
+                        return False
+            if self.chip:
+                kw = CHIP_FILTERS[self.chip]
+                terms = [t.strip().lower() for t in kw.split("|") if t.strip()]
+                if not line_matches_filter(entry.line, kw, terms):
+                    return False
         terms = parse_search_terms(self.search)
         if terms:
             low = entry.line.lower()
@@ -144,9 +141,9 @@ def entry_from_line(line: str) -> LogEntry | None:
         stamp, text = m.group(2), m.group(3)
     else:
         stamp, text = "", raw
-    category, tag = classify_entry(text)
+    category, tag, kind = classify_entry(text)
     return LogEntry(stamp=stamp, text=text, item=item_from_text(text), tag=tag,
-                    category=category, line=raw)
+                    category=category, line=raw, kind=kind)
 
 
 class HistoryLog:
