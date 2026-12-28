@@ -78,6 +78,7 @@ class CardRecognizer(RecognizerBase):
         """把区域 OCR 的文本行按纵向间距聚成一个个提示框，返回 [(x0,y0,x1,y1,text)]。"""
         sx, sy = self._viewport.frame_scale(frame.shape[:2])
         gap_max = CARD_BLOCK_GAP * sy
+        edge_lines = self._card_edge_lines(frame)
         lines = [l for l in self._card_ocr_region(frame)
                  if not self._card_noise_line(l[0], l[2], l[4])]
         lines.sort(key=lambda l: l[1])
@@ -87,10 +88,15 @@ class CardRecognizer(RecognizerBase):
                 b = raw[-1]
                 gap = line[1] - b[3]
                 overlap = min(line[2], b[2]) - max(line[0], b[0])
+                # 两行之间夹着提示框描边行说明已跨出当前框（下方计时条常紧贴底边），
+                # 不能按行距并入同一个提示框。
+                across_edge = gap > 0 and any(
+                    e0 >= b[3] - sy and e1 <= line[1] + sy for e0, e1 in edge_lines)
                 # OCR 行框会上下重叠（08:33:57 就压了 7~14px），下界别卡死在 -5，
                 # 允许重叠到半个行高，不然一个提示框会被拆成单行块
                 line_h = max(1.0, line[3] - line[1])
-                if -0.5 * line_h <= gap <= gap_max and overlap > 0:
+                if (-0.5 * line_h <= gap <= gap_max and overlap > 0
+                        and not across_edge):
                     b[0] = min(b[0], line[0])
                     b[1] = min(b[1], line[1])
                     b[2] = max(b[2], line[2])
