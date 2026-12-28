@@ -78,33 +78,22 @@ class DroneRecognizer(RecognizerBase):
         if tight.size == 0:
             return None
 
-        # 左栏数字和事件计时器用的不是同一套字体，通用 OCR 对单个数字
-        # （比如计数只有 2）容易读空。优先用左栏自己的 0~9 二值字模，
-        # 每个白色连通块裁出来逐个比对；这块字体实测 IoU 1.0，单/多位数都稳。
-        glyphs = getattr(self, "_lootbug_counter_digits", None)
-        if glyphs is None:
-            glyphs = load_lootbug_counter_digits()
-            self._lootbug_counter_digits = glyphs
-        if glyphs:
-            chars = []
-            for bx, by, bw, bh, _ in boxes:
-                glyph = mask[by:by + bh, bx:bx + bw].copy()
-                if abs(sx - 1) > 0.01 or abs(sy - 1) > 0.01:
-                    gw = max(1, int(round(bw / sx)))
-                    gh = max(1, int(round(bh / sy)))
-                    glyph = cv2.resize(glyph, (gw, gh),
-                                       interpolation=cv2.INTER_NEAREST)
-                best, best_score = "?", 0.0
-                for char, tpl_glyph in glyphs.items():
-                    score = self._glyph_iou(glyph, tpl_glyph)
-                    if score > best_score:
-                        best, best_score = char, score
-                if best_score >= LOOTBUG_DIGIT_MIN_SCORE:
-                    chars.append(best)
-            if chars and len(chars) <= 5:
-                return int("".join(chars))
+        # RapidOCR 主用（2~4 位数字读得准，单个数字容易读空/误读）；
+        # 左栏自己的 0~9 二值字模兜底，OCR 读成功时只比对记不一致日志留证。
+        ocr_value = self._lootbug_counter_ocr(tight)
+        glyph_value = self._lootbug_counter_glyphs(mask, boxes, sx, sy)
+        if ocr_value is not None:
+            if glyph_value is not None and glyph_value != ocr_value:
+                self._io.log("Lootbug 计数 OCR=%d 与字模=%d 不一致，采用 OCR"
+                             % (ocr_value, glyph_value))
+            return ocr_value
+        if glyph_value is not None:
+            self._io.log("Lootbug 计数 OCR 未读出，回退字模：%d" % glyph_value)
+            return glyph_value
+        return None
 
-        # 字模缺失/不匹配时再退回 RapidOCR（2~4 位数字能读，但单位数可能读空）
+    def _lootbug_counter_ocr(self, tight):
+        """RapidOCR 读 Lootbug 计数（主用）；读不出返回 None。"""
         if self._rapid_ocr_engine() is None:
             return None
         for scale, interp in ((4, cv2.INTER_NEAREST),
@@ -116,6 +105,33 @@ class DroneRecognizer(RecognizerBase):
             text_digits = "".join(ch for ch in text if ch.isdigit())
             if text_digits and len(text_digits) <= 5:
                 return int(text_digits)
+        return None
+
+    def _lootbug_counter_glyphs(self, mask, boxes, sx, sy):
+        """0~9 二值字模逐个比对计数（OCR 兜底）；读不出返回 None。"""
+        glyphs = getattr(self, "_lootbug_counter_digits", None)
+        if glyphs is None:
+            glyphs = load_lootbug_counter_digits()
+            self._lootbug_counter_digits = glyphs
+        if not glyphs:
+            return None
+        chars = []
+        for bx, by, bw, bh, _ in boxes:
+            glyph = mask[by:by + bh, bx:bx + bw].copy()
+            if abs(sx - 1) > 0.01 or abs(sy - 1) > 0.01:
+                gw = max(1, int(round(bw / sx)))
+                gh = max(1, int(round(bh / sy)))
+                glyph = cv2.resize(glyph, (gw, gh),
+                                   interpolation=cv2.INTER_NEAREST)
+            best, best_score = "?", 0.0
+            for char, tpl_glyph in glyphs.items():
+                score = self._glyph_iou(glyph, tpl_glyph)
+                if score > best_score:
+                    best, best_score = char, score
+            if best_score >= LOOTBUG_DIGIT_MIN_SCORE:
+                chars.append(best)
+        if chars and len(chars) <= 5:
+            return int("".join(chars))
         return None
 
     @staticmethod
@@ -162,63 +178,19 @@ class DroneRecognizer(RecognizerBase):
         text = re.sub(r"[^0-9dhm]", "", text)
         return text if self._time_text_valid(text) else ""
 
-    def _read_drone_time(self, frame, region, shot_tag=""):
-        """Drone 燃料时间：RapidOCR 主用、字模备用。
-
-        OCR 格式不合法时回退字模；OCR 与字模都合法但不一致时按字模为准并记日志。
-        """
+    def _read_drone_time(self, frame, region):
+        """用 RapidOCR 读 Drone 燃料剩余时间，读不出返回空串。"""
         crop = self._time_crop(frame, region)
         if crop is None:
             return ""
-        glyph = self._read_time_text(frame, region)
-        ocr = self._read_time_ocr(crop)
-        glyph_ok = self._time_text_valid(glyph)
-        if ocr:
-            if glyph_ok and ocr != glyph:
-                text = glyph
-                self._io.log("Drone %s OCR=%s 与字模=%s 不一致，采用字模"
-                          % (shot_tag, ocr, glyph))
-            else:
-                text = ocr
-        elif glyph:
-            text = glyph
-        else:
-            text = ""
-        return text
-
-    def _read_time_text(self, frame, region):
-        """字模方式读 Drone 时间标签（备选），返回识别出的字符串（认不出的记 ?）。"""
-        crop = self._time_crop(frame, region)
-        if crop is None:
-            return ""
-        blue = crop[:, :, 0].astype(np.int16)
-        green = crop[:, :, 1].astype(np.int16)
-        red = crop[:, :, 2].astype(np.int16)
-        mask = (((red > 120) & (green > 90) & (blue < 140)).astype(np.uint8)) * 255
-        count, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
-        items = []
-        for i in range(1, count):
-            x, y, ww, hh, area = stats[i]
-            if area >= 20 and 12 <= hh <= 30:
-                items.append((int(x), int(y), int(ww), int(hh)))
-        items.sort(key=lambda it: it[0])
-        text = ""
-        for (x, y, ww, hh) in items:
-            glyph = mask[y:y + hh, x:x + ww]
-            best, score = "?", 0.0
-            for key, tpl in self._digits.items():
-                s = self._glyph_iou(glyph, tpl)
-                if s > score:
-                    best, score = key, s
-            text += best if score >= 0.60 else "?"
-        return text
+        return self._read_time_ocr(crop)
 
     @staticmethod
     def _time_need_refill(text, max_hours):
-        """判断剩余时间是否低于阈值。换算成分钟再比，读不准就按读到的最小值算。
+        """判断剩余时间是否低于阈值。换算成分钟再比，读不准返回 False。
 
         11h20m → 680 分钟，补；2d00h → 2880 分钟，不补（默认阈值 48 小时）；
-        23h → 1380 分钟，补。只有天数读得准、小时位是 ? 的，按小时 0 算。
+        23h → 1380 分钟，补。
         """
         if not text:
             return False
@@ -304,7 +276,7 @@ class DroneRecognizer(RecognizerBase):
         return frame
 
     def drone_fuel_step(self, name, index, step):
-        """逐架无人机读燃料剩余时间（OCR 主用、字模备用），低于阈值的点它那一行的 100 燃料按钮。
+        """逐架无人机读燃料剩余时间（OCR），低于阈值的点它那一行的 100 燃料按钮。
 
         点一次会重新截图复查，还是不够就继续点，直到够了或达到 max_clicks。
         5 架处理完后保存一次全屏截图，无论本次有没有补燃料。
@@ -321,7 +293,7 @@ class DroneRecognizer(RecognizerBase):
         slots = step.get("slots") or []
         refilled = 0
         for i, slot in enumerate(slots, 1):
-            text = self._read_drone_time(frame, slot.get("label"), "s%d" % i)
+            text = self._read_drone_time(frame, slot.get("label"))
             pos = slot.get("pos")
             if not self._time_need_refill(text, max_hours):
                 self._io.log("%s 第 %d 步：第 %d 架剩余 %s，不用补"
@@ -336,7 +308,7 @@ class DroneRecognizer(RecognizerBase):
                           % (name, index, i, text, int(pos[0]), int(pos[1]), attempt))
                 frame = self._io.grab_checked(0.15)
                 text = self._read_drone_time(
-                    frame, slot.get("label"), "s%dr%d" % (i, attempt))
+                    frame, slot.get("label"))
                 if not self._time_need_refill(text, max_hours):
                     self._io.log("%s 第 %d 步：第 %d 架已补到 %s，够了"
                               % (name, index, i, text or "?"))

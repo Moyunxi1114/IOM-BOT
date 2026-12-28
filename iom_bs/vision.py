@@ -268,20 +268,9 @@ def template_at_scale(template, scale, near_one=1e-6):
                       interpolation=cv2.INTER_AREA)
 
 
-# 读游戏内时间文字（3d18h / 23h50m）用的单字字模，放在 templates\digits 里
-DIGIT_DIR = os.path.join(TEMPLATE_DIR, "digits")
+# Lootbug 计数用的 0~9 字模，OCR 读不出时兜底，放在 templates\LootbugCounterDigits 里
 LOOTBUG_DIGIT_DIR = os.path.join(TEMPLATE_DIR, "LootbugCounterDigits")
 ESSENCE_ICON_DIR = os.path.join(TEMPLATE_DIR, "essence")
-
-
-def load_digit_templates():
-    """读 templates\\digits 下的单字图（1-5、8、d、h…），返回 {字符: 灰度图}。"""
-    glyphs = {}
-    for stem, image in _load_images_from_dir(DIGIT_DIR).items():
-        if image.ndim == 3:
-            image = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        glyphs[stem] = image
-    return glyphs
 
 
 def load_lootbug_counter_digits():

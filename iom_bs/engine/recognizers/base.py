@@ -85,17 +85,15 @@ class RecognizerBase:
         self._card_shot_logged = False
         self._card_shot_warned = False
         self._templates = {}
-        self._digits = {}
         self._essence_icons = {}
 
-    def configure(self, *, card_shot, shot_dir, keep_days, templates, digits,
+    def configure(self, *, card_shot, shot_dir, keep_days, templates,
                   essence_icons=None):
-        """运行前一次性下发卡片截图与模板/字模；仅由 worker._prepare_run 调用。"""
+        """运行前一次性下发卡片截图与模板；仅由 worker._prepare_run 调用。"""
         self._card_shot = bool(card_shot)
         self._card_shot_dir = str(shot_dir)
         self._card_shot_keep_days = max(1, int(keep_days))
         self._templates = templates or {}
-        self._digits = digits or {}
         self._essence_icons = essence_icons or {}
 
     @staticmethod

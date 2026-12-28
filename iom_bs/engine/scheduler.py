@@ -31,7 +31,7 @@ from ..script_registry import (
 )
 from ..vision import (
     EVENT_EXIT_POS, OB_EXIT_POS, OB_RETURN_POS, Viewport,
-    build_geometry, essence_spec_issues, load_digit_templates, load_essence_icons,
+    build_geometry, essence_spec_issues, load_essence_icons,
     load_event_templates, load_templates, match_one, prepare_templates,
 )
 from .recognizers import Recognizer
@@ -1197,7 +1197,6 @@ class Engine(
         except Exception:
             keep_days = 7
         self._last_detect = None
-        digits = load_digit_templates()
         essence_icons = load_essence_icons()
         if not essence_icons:
             self._log("templates\\essence 里没有 Essence 图标模板，"
@@ -1208,7 +1207,7 @@ class Engine(
         # 运行期配置一次下发；apply_config 只改配置副本，不重读模板、不重调这里
         self._recognizer.configure(card_shot=card_shot, shot_dir=shot_dir,
                                    keep_days=keep_days, templates=templates,
-                                   digits=digits, essence_icons=essence_icons)
+                                   essence_icons=essence_icons)
 
         self._device = Device(
             DeviceOptions(adb_path=engine_cfg.get("adb_path") or "",
