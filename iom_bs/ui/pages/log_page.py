@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from ...config import CARD_SHOT_DIR, ITEM_NAMES, LOGS_DIR
 from ...contracts import LogEntry
+from ...script_registry import NON_PROMPT_SHOT_PREFIXES
 from ..log_model import MAX_LOG_LINES, HistoryLog, LogModel
 from ..theme import TAG_COLORS, THEME
 from ..widgets import Card, Chip
@@ -52,8 +53,7 @@ def is_prompt_shot_name(filename: str) -> bool:
     """只把 Card 提示框截图算作右栏候选；按业务前缀排除共用目录里的其他截图。"""
     rest = SHOT_STAMP_PREFIX_RE.sub("", os.path.basename(filename or ""), count=1)
     low = rest.lower()
-    return not low.startswith(("drone_", "drone ", "eventgift", "lootbug",
-                               "arcanist", "codes", "card_combine", "relics"))
+    return not low.startswith(NON_PROMPT_SHOT_PREFIXES)
 
 
 def scan_latest_shot(root: str):

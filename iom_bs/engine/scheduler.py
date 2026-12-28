@@ -16,7 +16,7 @@ from functools import partial
 
 from ..codes import format_clock, load_codes_state
 from ..config import (
-    ARCANIST_ITEM, CARD_SHOT_DIR, CODES_INTERVAL_MAX_HOURS, CODES_ITEM,
+    CARD_SHOT_DIR, CODES_INTERVAL_MAX_HOURS, CODES_ITEM,
     CODES_STATE_PATH, EVENT_ITEM, ITEM_NAMES, TOOL_RELICS,
     normalize_script_partition,
 )
@@ -26,8 +26,11 @@ from ..contracts import (
 )
 from ..device import DEFAULT_EMULATOR, Device
 from ..logbus import item_from_text
+from ..script_registry import (
+    GAP_ONCE_ITEMS, NO_TEMPLATE_ITEMS, script_spec_issues,
+)
 from ..vision import (
-    EVENT_EXIT_POS, NO_TEMPLATE_ITEMS, OB_EXIT_POS, OB_RETURN_POS, Viewport,
+    EVENT_EXIT_POS, OB_EXIT_POS, OB_RETURN_POS, Viewport,
     build_geometry, essence_spec_issues, load_digit_templates, load_essence_icons,
     load_event_templates, load_templates, match_one, prepare_templates,
 )
@@ -44,9 +47,6 @@ from .scripts.event import (
 )
 from .state import MainRoundState, RunState
 from .tools import RelicsToolMixin
-
-# 每次进入间隔只执行一遍的间隔脚本（下一次间隔重新允许执行）
-GAP_ONCE_ITEMS = {ARCANIST_ITEM}
 
 # 空档小结固定字段顺序（其余脚本按登记顺序追加在后）
 GAP_SUMMARY_ORDER = ("Arcanist", "relics", "Event")
@@ -1163,6 +1163,8 @@ class Engine(
     def _prepare_run(self):
         """启动前准备：加载模板、连接 ADB、校准分辨率并拉起游戏；失败返回 None。"""
         self._log("识别引擎已启动（ADB 模式）")
+        for issue in script_spec_issues():
+            self._log("脚本注册表检查：%s" % issue)
         self._restore_gift_rest()
         self._restore_codes_gate()
         templates, missing = load_templates()

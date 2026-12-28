@@ -10,21 +10,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from ...script_registry import SCRIPT_BADGE_COLORS
 from ..theme import THEME
-
-# 脚本徽标底色 / 字色（首字母方形徽标）
-SCRIPT_BADGE_COLORS = {
-    "Card": ("#EFE7FB", "#7A52C7"),
-    "Store": ("#FFE9D2", "#C77A16"),
-    "Lootbug": ("#E3F7EC", "#1F9D63"),
-    "Founder&Lootfrog": ("#E1EEFF", "#2F6FDB"),
-    "Bomb": ("#FFE3E9", "#D6336C"),
-    "Drone": ("#E0F4F7", "#1A8FA3"),
-    "Obelisk": ("#F3E8FF", "#7A52C7"),
-    "Event": ("#FFF2DC", "#C77700"),
-    "Arcanist": ("#E8E4FF", "#5B54C9"),
-    "Codes": ("#E6F7F1", "#147D64"),
-}
 
 
 def icon_font(size: int) -> QFont:

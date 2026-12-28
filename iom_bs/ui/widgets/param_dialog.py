@@ -12,8 +12,7 @@ from PySide6.QtWidgets import (
 from ...config import BOMB_NAMES, EVENT_MODE_LABELS, EVENT_MODES
 from ..theme import THEME
 
-# 只有这 6 个脚本带 ⚙ 参数窗（与验收清单一致；Store 的 min_fill 仅在 config.json 里改）
-PARAM_SCRIPTS = ("Bomb", "Drone", "Obelisk", "Lootbug", "Event", "Codes")
+# ⚙ 参数窗归属由 script_registry.ScriptSpec.has_param_dialog 派生（Store 的 min_fill 只在 config.json 里改）
 BOMB_QUEUE_MAX = 30
 INTERVAL_MIN_SECONDS = 5
 

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """脚本配置页：挂机/间隔两块列表 + 同分支拖动 + 行尾开关 + ⚙ 参数窗 + 右栏运行状态。
 
-- 只有 Bomb / Drone / Obelisk / Lootbug / Event 带 ⚙ 参数窗；挂机标题旁带执行间隔 ⚙。
+- 只有注册表 has_param_dialog=True 的脚本带 ⚙ 参数窗；挂机标题旁带执行间隔 ⚙。
 - 拖动只能在同分支内换位（指针移到另一分支只在本分支内夹紧，不跨分支）。
 - 任何开关/排序/参数修改即时写回 cfg 并发 config_changed，由上位保存并同步引擎。
 """
@@ -17,24 +17,12 @@ from PySide6.QtWidgets import (
 
 from ...config import normalize_script_partition
 from ...engine.scheduler import template_status
+from ...script_registry import DESCRIPTIONS, PARAM_SCRIPTS
 from ..theme import THEME
 from ..widgets import Card, ScriptRow
-from ..widgets.param_dialog import PARAM_SCRIPTS, IntervalDialog, ScriptParamDialog
+from ..widgets.param_dialog import IntervalDialog, ScriptParamDialog
 
 _SIDE_MIN_W = 900
-
-DESCRIPTIONS = {
-    "Card": "抽卡牌",
-    "Store": "免费礼包领取",
-    "Lootbug": "清理 Lootbug",
-    "Founder&Lootfrog": "网格点击",
-    "Bomb": "按队列投弹",
-    "Drone": "升级 / 买油 / 燃料",
-    "Obelisk": "长按方尖碑",
-    "Event": "活动礼包拾取",
-    "Arcanist": "奥术师资源切换",
-    "Codes": "Wiki 兑换码",
-}
 
 _STATE_TEXT = {
     "running": "运行中", "paused": "已暂停", "stopping": "正在停止…",

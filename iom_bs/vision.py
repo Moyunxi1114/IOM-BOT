@@ -19,10 +19,9 @@ from .config import (
     ARCANIST_ITEM, BOMB_CELLS as CONFIG_BOMB_CELLS, CODES_ITEM, EVENT_MODES,
     ITEM_NAMES, TEMPLATE_DIR,
 )
+from .script_registry import NO_TEMPLATE_ITEMS
 
 # 数字/计数/活动 UI 常量
-NO_TEMPLATE_ITEMS = {"Card", "Store", "Lootbug", "Founder&Lootfrog", "Bomb",
-                     "Obelisk", "Event", "Arcanist", CODES_ITEM}
 SUPPORTED_EXT = (".png", ".jpg", ".jpeg", ".bmp")
 
 # ---------------------------------------------------------------- 固定几何（v1 config.items 同形）

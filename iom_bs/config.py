@@ -17,6 +17,9 @@ import time
 from dataclasses import dataclass
 
 from . import CONFIG_VERSION
+from .script_registry import (
+    GAP_ONLY_ITEMS, ITEM_NAMES, MAIN_ONLY_ITEMS, SCRIPT_SPECS,
+)
 
 # ---------------------------------------------------------------- 路径常量
 
@@ -49,15 +52,10 @@ CODES_STATE_PATH = os.path.join(LOGS_DIR, "codes-state.json")
 
 # ---------------------------------------------------------------- 脚本归属常量
 
-# 子项名称固定，不可改名：有模板的子项模板文件名必须与之一致
-ITEM_NAMES = ["Card", "Store", "Lootbug", "Founder&Lootfrog", "Bomb",
-              "Obelisk", "Drone", "Event", "Arcanist", "Codes"]
+# 脚本清单、分支归属与默认项由 script_registry.py 派生，不在本文件重复维护
 EVENT_ITEM = "Event"
 ARCANIST_ITEM = "Arcanist"
 CODES_ITEM = "Codes"
-# 固定分支归属：所有脚本只能在本集合对应的分支内拖动排序（当前版本不再有跨分支脚本）
-MAIN_ONLY_ITEMS = {"Card", "Store", "Lootbug", "Founder&Lootfrog", "Bomb", "Drone"}
-GAP_ONLY_ITEMS = {EVENT_ITEM, ARCANIST_ITEM, "Obelisk", CODES_ITEM}
 # Codes 脚本检查间隔（小时，⚙ 可调）；成功后按间隔等下一轮，异常时按 30 分钟重试
 CODES_INTERVAL_MIN_HOURS = 1
 CODES_INTERVAL_MAX_HOURS = 24
@@ -154,25 +152,12 @@ def default_config() -> dict:
         "window": {"pos": [439, 30], "size": [1340, 0]},
         "loop": {"gap_minutes": 15, "gap_seconds": 0},
         "scripts": {
-            "main_order": ["Card", "Store", "Lootbug", "Founder&Lootfrog", "Bomb", "Drone"],
-            "gap_order": ["Obelisk", "Event", "Arcanist", "Codes"],
-            "items": {
-                "Card": {"enabled": True},
-                "Drone": {"enabled": True, "upgrade": True, "buy_oil": True, "refuel": True},
-                "Store": {"enabled": True, "min_fill": 0.5},
-                "Founder&Lootfrog": {"enabled": True},
-                "Lootbug": {"enabled": True, "drift_threshold": 150},
-                "Bomb": {"enabled": True,
-                         "queue": ["Cherry Bomb", "Gem Bomb (G)", "Battery Bomb",
-                                   "D20 Bomb", "Founders Bomb"],
-                         "close_panel": True},
-                "Obelisk": {"enabled": False, "hold_seconds": 66, "cooldown_seconds": 35},
-                "Event": {"enabled": True, "pick_mode": "resource_gift",
-                          "gift_quiet_minutes": 90},
-                "Arcanist": {"enabled": True},
-                "Codes": {"enabled": True,
-                          "interval_hours": CODES_INTERVAL_DEFAULT_HOURS},
-            },
+            "main_order": [spec.name for spec in SCRIPT_SPECS
+                           if spec.branch == "main"],
+            "gap_order": [spec.name for spec in SCRIPT_SPECS
+                          if spec.branch == "gap"],
+            "items": {spec.name: copy.deepcopy(spec.default_item)
+                      for spec in SCRIPT_SPECS},
         },
         "tools": {
             "relics_refresh": {"enabled": False,
