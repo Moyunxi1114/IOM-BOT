@@ -9,9 +9,11 @@ from .card import CardRecognizer
 from .codes import CodesRecognizer
 from .drone import DroneRecognizer
 from .event import EventRecognizer
+from .farm import FarmRecognizer
 from .lootbug import LootbugRecognizer
 from .obelisk import ObeliskRecognizer
 from .relics import RelicsRecognizer
+from .stargazing import StargazingRecognizer
 from .store import StoreRecognizer
 
 __all__ = ["Recognizer", "RecognizerBase"]
@@ -27,6 +29,8 @@ class Recognizer(
     ObeliskRecognizer,
     BombRecognizer,
     CodesRecognizer,
+    FarmRecognizer,
+    StargazingRecognizer,
     RelicsRecognizer,
 ):
     """挂机引擎使用的识别器总入口（各脚本识别器能力合并）。"""

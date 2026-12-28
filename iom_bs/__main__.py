@@ -135,6 +135,8 @@ class _EngineBridge(QObject):
     hit = Signal(str, int)          # (name, total)
     done = Signal()
     tool_off = Signal(str)          # (tool_id) 引擎达标/出错后关掉工具开关
+    item_off = Signal(str)          # (name) 引擎达标后关掉脚本开关
+    item_param = Signal(str, str, object)  # (name, key, value) 引擎运行期纠偏/参数回写
 
 
 class _MainApp:
@@ -181,6 +183,8 @@ class _MainApp:
         self._bridge.hit.connect(self._on_hit)
         self._bridge.done.connect(self._on_engine_done)
         self._bridge.tool_off.connect(self._on_tool_off)
+        self._bridge.item_off.connect(self._on_item_off)
+        self._bridge.item_param.connect(self._on_item_param)
 
         self.tray = Tray(ICON_PATH)
         self.tray.show()
@@ -267,7 +271,8 @@ class _MainApp:
             on_log=self._bridge.log_line.emit,
             on_hit=self._bridge.hit.emit,
             on_done=self._bridge.done.emit,
-            on_item_off=None,
+            on_item_off=self._bridge.item_off.emit,
+            on_item_param=self._bridge.item_param.emit,
             on_tool_off=self._bridge.tool_off.emit,
         )
         engine = Engine(runtime, callbacks)
@@ -446,6 +451,43 @@ class _MainApp:
             except Exception as exc:
                 self.bus.publish("同步引擎配置失败：%s" % exc)
         self.window._pages["tools"].set_tool_enabled(tool_id, False)
+
+    def _on_item_off(self, name: str):
+        """引擎达标/出错后通知：关掉脚本开关、写回配置并同步引擎与界面。"""
+        item = self.cfg.scripts.items.setdefault(name, {})
+        item["enabled"] = False
+        try:
+            ok = save_config(self.cfg, log=self.bus.publish)
+        except Exception as exc:
+            self.bus.publish("脚本开关写回配置异常：%s" % exc)
+            ok = False
+        if not ok:
+            self.bus.publish("脚本开关没能写回 config.json，详见日志")
+        engine = self.engine
+        if engine is not None and engine.is_alive():
+            try:
+                engine.apply_config(build_runtime_config(self.cfg))
+            except Exception as exc:
+                self.bus.publish("同步引擎配置失败：%s" % exc)
+        self.window._pages["scripts"].set_item_enabled(name, False)
+
+    def _on_item_param(self, name: str, key: str, value):
+        """引擎运行期更新脚本参数（如 AutoFarm 模式纠偏）：回写配置并同步界面。"""
+        item = self.cfg.scripts.items.setdefault(name, {})
+        item[key] = value
+        try:
+            ok = save_config(self.cfg, log=self.bus.publish)
+        except Exception as exc:
+            self.bus.publish("脚本参数写回配置异常：%s" % exc)
+            ok = False
+        if not ok:
+            self.bus.publish("脚本参数没能写回 config.json，详见日志")
+        engine = self.engine
+        if engine is not None and engine.is_alive():
+            try:
+                engine.apply_config(build_runtime_config(self.cfg))
+            except Exception as exc:
+                self.bus.publish("同步引擎配置失败：%s" % exc)
 
     def apply_autostart(self, enable: bool):
         ok, info = set_autostart(bool(enable))

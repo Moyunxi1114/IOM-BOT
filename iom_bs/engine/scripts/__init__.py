@@ -7,6 +7,8 @@ from .card import CardScriptMixin
 from .codes import CodesScriptMixin
 from .drone import DroneScriptMixin
 from .event import EventScriptMixin
+from .autofarm import AutoFarmScriptMixin
+from .game_actions import GameActionsMixin
 from .founder_lootfrog import FounderLootfrogScriptMixin
 from .lootbug import LootbugScriptMixin
 from .obelisk import ObeliskScriptMixin
@@ -14,6 +16,8 @@ from .store import StoreScriptMixin
 
 __all__ = [
     "ArcanistScriptMixin",
+    "AutoFarmScriptMixin",
+    "GameActionsMixin",
     "BombScriptMixin",
     "CardScriptMixin",
     "CodesScriptMixin",

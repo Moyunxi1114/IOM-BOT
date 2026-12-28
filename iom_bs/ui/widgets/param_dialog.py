@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""参数窗：执行间隔、Bomb 队列编辑、Drone/Lootbug/Bomb/Obelisk/Event/Codes 参数设置。"""
+"""参数窗：统一卡片化基座 CardDialog + 执行间隔 / 各脚本参数窗。"""
 
 from __future__ import annotations
 
@@ -10,11 +10,34 @@ from PySide6.QtWidgets import (
 )
 
 from ...config import BOMB_NAMES, EVENT_MODE_LABELS, EVENT_MODES
+from ...script_registry import SCRIPT_BADGE_COLORS
 from ..theme import THEME
+from . import Card
 
 # ⚙ 参数窗归属由 script_registry.ScriptSpec.has_param_dialog 派生（Store 的 min_fill 只在 config.json 里改）
 BOMB_QUEUE_MAX = 30
 INTERVAL_MIN_SECONDS = 5
+PINK_BADGE = ("#FFE4EE", "#D8467E")
+
+AUTOFARM_MODE_LABELS = (
+    ("statue", "雕像模式"),
+    ("stargaze", "观星模式"),
+    ("blackhole", "黑洞模式"),
+)
+AUTOFARM_MODE_DESCRIPTIONS = {
+    "statue": "按 Bar → Vein → Star 逐座补齐当前雕像；钻石不够自动切去黑洞。",
+    "stargaze": "从第一颗未满级星星开始刷星并自动升级；没有可升级星星时关闭。",
+    "blackhole": "按 star → vein 补齐 3 列材料，三列都达标后自动 Feed 一次。",
+}
+_PARAM_META = {
+    "Drone": ("无人机：升级 / 买油 / 燃料", "D"),
+    "Lootbug": ("清理 Lootbug", "L"),
+    "Bomb": ("按队列投弹", "B"),
+    "Obelisk": ("长按方尖碑", "O"),
+    "Event": ("活动礼包拾取", "E"),
+    "Codes": ("Wiki 兑换码", "C"),
+    "AutoFarm": ("自动切层刷资源 · 参数设置", "A"),
+}
 
 
 def _dialog_qss() -> str:
@@ -22,8 +45,25 @@ def _dialog_qss() -> str:
     return f"""
     QDialog {{ background: {t.bg}; }}
     QLabel {{ color: {t.text}; }}
-    QLabel#DialogTitle {{ font-size: 15px; font-weight: 700; color: {t.text}; }}
+    QLabel#DialogTitle {{ font-size: 19px; font-weight: 700; color: {t.text}; }}
+    QLabel#DialogSub {{ color: {t.text_dim}; font-size: 12px; }}
+    QLabel#DialogTag {{
+        background: {t.primary_soft}; color: {t.primary_pressed};
+        border-radius: 10px; padding: 3px 10px; font-size: 11px; font-weight: 600;
+    }}
+    QLabel#FieldKey {{ color: {t.text}; font-size: 13px; }}
+    QLabel#FieldHint {{ color: {t.text_faint}; font-size: 12px; }}
     QLabel#Faint {{ color: {t.text_faint}; font-size: 11px; }}
+    QFrame#RowDivider {{ background: {t.divider}; border: none; min-height: 1px; max-height: 1px; }}
+    QLabel#Chip {{
+        background: {t.primary_soft}; color: {t.primary_pressed};
+        border-radius: 11px; padding: 3px 12px; font-size: 12px; font-weight: 600;
+    }}
+    QLabel#ChipEmpty {{
+        background: {t.grey}; color: {t.idle};
+        border-radius: 11px; padding: 3px 12px; font-size: 12px; font-weight: 600;
+    }}
+    QLabel#RecordTitle {{ color: {t.text}; font-size: 13px; font-weight: 700; }}
     QCheckBox {{ color: {t.text}; spacing: 8px; font-size: 13px; }}
     QListWidget {{ background: {t.card}; border: 1px solid {t.card_border};
                   border-radius: 8px; padding: 4px; color: {t.text}; }}
@@ -38,35 +78,117 @@ def _dialog_qss() -> str:
     QPushButton#BombMinusBtn {{ border: none; background: transparent; color: {t.error};
                               font-size: 20px; font-weight: 700; padding: 0px; font-family: "Segoe UI Symbol", "Microsoft YaHei UI"; }}
     QPushButton#BombMinusBtn:hover {{ background: {t.error_soft}; border-radius: 6px; }}
-    QScrollArea#BombScroll {{ background: transparent; border: 1px solid {t.card_border}; border-radius: 10px; }}
+    QScrollArea#BombScroll {{ background: transparent; border: none; }}
     QScrollArea#BombScroll > QWidget > QWidget {{ background: transparent; }}
     """
 
 
-class _BaseDialog(QDialog):
-    def __init__(self, parent, title: str):
+def _divider(parent) -> QFrame:
+    line = QFrame(parent)
+    line.setObjectName("RowDivider")
+    line.setFrameShape(QFrame.Shape.NoFrame)
+    line.setFixedHeight(1)
+    return line
+
+
+def _field_hint(text: str, parent=None) -> QLabel:
+    lbl = QLabel(text, parent)
+    lbl.setObjectName("FieldHint")
+    lbl.setWordWrap(True)
+    return lbl
+
+
+class CardDialog(QDialog):
+    """全部参数窗的统一卡片化基座：徽标头部 + 白卡分组 + 取消/保存。"""
+
+    def __init__(self, parent, title: str, subtitle: str = "", badge: str = "",
+                 badge_colors=PINK_BADGE, tag: str = ""):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setModal(True)
         self.setStyleSheet(_dialog_qss())
-        self.setMinimumWidth(380)
+        self.setMinimumWidth(460)
+        self._footer_left: list[QWidget] = []
+        self._footer_added = False
         self._root = QVBoxLayout(self)
-        self._root.setContentsMargins(18, 16, 18, 16)
-        self._root.setSpacing(10)
-        head = QLabel(title, self)
-        head.setObjectName("DialogTitle")
-        self._root.addWidget(head)
+        self._root.setContentsMargins(20, 18, 20, 16)
+        self._root.setSpacing(12)
 
-    def _add_buttons(self):
-        if getattr(self, "_custom_buttons", False):
-            return
+        head = QHBoxLayout()
+        head.setSpacing(12)
+        if badge:
+            bg, fg = (badge_colors if badge_colors else PINK_BADGE)
+            badge_lbl = QLabel(str(badge)[:1].upper(), self)
+            badge_lbl.setFixedSize(38, 38)
+            badge_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            badge_lbl.setStyleSheet(
+                "QLabel { background:%s; color:%s; border-radius:10px;"
+                " font-size:16px; font-weight:700; }" % (bg, fg))
+            head.addWidget(badge_lbl, 0, Qt.AlignmentFlag.AlignTop)
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        title_lbl = QLabel(title, self)
+        title_lbl.setObjectName("DialogTitle")
+        title_col.addWidget(title_lbl)
+        if subtitle:
+            sub_lbl = QLabel(subtitle, self)
+            sub_lbl.setObjectName("DialogSub")
+            sub_lbl.setWordWrap(False)
+            title_col.addWidget(sub_lbl)
+        head.addLayout(title_col, 1)
+        if tag:
+            tag_lbl = QLabel(tag, self)
+            tag_lbl.setObjectName("DialogTag")
+            head.addWidget(tag_lbl, 0, Qt.AlignmentFlag.AlignTop)
+        self._root.addLayout(head)
+
+    # ---- 卡片与行
+
+    def add_card(self, title: str = "", hint: str = "", stretch: int = 0,
+                 shadow: bool = True) -> Card:
+        card = Card(title, self, shadow=shadow)
+        if hint:
+            card.add(_field_hint(hint, card))
+        self._root.addWidget(card, stretch)
+        return card
+
+    def add_footer_left(self, widget: QWidget):
+        self._footer_left.append(widget)
+        return widget
+
+    def add_divider(self, card: Card):
+        card.add(_divider(card))
+
+    def add_field_row(self, card: Card, key: str, widget: QWidget,
+                      hint: str = ""):
         row = QHBoxLayout()
+        row.setSpacing(12)
+        left = QVBoxLayout()
+        left.setSpacing(2)
+        key_lbl = QLabel(key, card)
+        key_lbl.setObjectName("FieldKey")
+        left.addWidget(key_lbl)
+        if hint:
+            left.addWidget(_field_hint(hint, card))
+        row.addLayout(left, 1)
+        row.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
+        card.add_layout(row)
+        return widget
+
+    def add_buttons(self, ok_text: str = "保存", cancel_text: str = "取消"):
+        if self._footer_added:
+            return
+        self._footer_added = True
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        for widget in self._footer_left:
+            row.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addStretch(1)
-        cancel = QPushButton("取消", self)
+        cancel = QPushButton(cancel_text, self)
         cancel.setObjectName("GhostBtn")
         cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         cancel.clicked.connect(self.reject)
-        ok = QPushButton("确定", self)
+        ok = QPushButton(ok_text, self)
         ok.setObjectName("PrimaryBtn")
         ok.setCursor(Qt.CursorShape.PointingHandCursor)
         ok.clicked.connect(self.accept)
@@ -74,34 +196,43 @@ class _BaseDialog(QDialog):
         row.addWidget(ok)
         self._root.addLayout(row)
 
+    def _add_buttons(self):
+        self.add_buttons()
 
-class IntervalDialog(_BaseDialog):
+
+# 兼容旧引用
+_BaseDialog = CardDialog
+
+
+class IntervalDialog(CardDialog):
     """执行间隔：分钟 + 秒（至少 5 秒）。"""
 
     def __init__(self, parent, minutes: int, seconds: int):
-        super().__init__(parent, "执行间隔")
-        hint = QLabel("一轮挂机脚本跑完后等待这段时间再进入下一轮；间隔脚本就在这段时间里调度。",
-                      self)
-        hint.setObjectName("Faint")
-        hint.setWordWrap(True)
-        self._root.addWidget(hint)
-        row = QHBoxLayout()
+        super().__init__(parent, "执行间隔", "一轮跑完后的等待时长", "间", PINK_BADGE)
+        card = self.add_card("等待时长", "一轮挂机脚本跑完后等待这段时间再进入下一轮；"
+                            "间隔脚本就在这段时间里调度。")
         self._min = QSpinBox(self)
         self._min.setRange(0, 720)
         self._min.setSuffix(" 分")
+        self._min.setFixedWidth(96)
         self._min.setValue(int(minutes))
         self._sec = QSpinBox(self)
         self._sec.setRange(0, 59)
         self._sec.setSuffix(" 秒")
+        self._sec.setFixedWidth(96)
         self._sec.setValue(int(seconds))
-        row.addWidget(self._min)
-        row.addWidget(self._sec)
-        row.addStretch(1)
-        self._root.addLayout(row)
+        pair = QWidget(card)
+        pair_lay = QHBoxLayout(pair)
+        pair_lay.setContentsMargins(0, 0, 0, 0)
+        pair_lay.setSpacing(8)
+        pair_lay.addWidget(self._min)
+        pair_lay.addWidget(self._sec)
+        self.add_field_row(card, "每轮间隔", pair)
         self._warn = QLabel("", self)
-        self._warn.setStyleSheet("color:%s;" % THEME.error)
-        self._root.addWidget(self._warn)
-        self._add_buttons()
+        self._warn.setStyleSheet("color:%s; font-size:12px;" % THEME.error)
+        self._warn.setVisible(False)
+        self.add_footer_left(self._warn)
+        self.add_buttons()
 
     def value(self) -> tuple[int, int]:
         return int(self._min.value()), int(self._sec.value())
@@ -110,6 +241,7 @@ class IntervalDialog(_BaseDialog):
         minutes, seconds = self.value()
         if minutes * 60 + seconds < INTERVAL_MIN_SECONDS:
             self._warn.setText("执行间隔至少 %d 秒" % INTERVAL_MIN_SECONDS)
+            self._warn.setVisible(True)
             return
         super().accept()
 
@@ -144,13 +276,13 @@ class _ScrollColumn(QScrollArea):
         self.setMinimumHeight(300)
         body = QWidget(self)
         self.body_layout = QVBoxLayout(body)
-        self.body_layout.setContentsMargins(6, 6, 6, 6)
+        self.body_layout.setContentsMargins(0, 0, 4, 0)
         self.body_layout.setSpacing(spacing)
         self.setWidget(body)
 
 
 class BombQueueEditor(QWidget):
-    """Bomb 投放队列：左栏点一下加入，右栏按住 ⠿ 拖动排序、− 逐行删除。"""
+    """Bomb 投放队列：左右两张卡（可选炸弹 / 发射顺序），拖动排序逻辑不变。"""
 
     changed = Signal()
     ROW_STEP = 44
@@ -161,22 +293,13 @@ class BombQueueEditor(QWidget):
         self._rows = []
         self._drag_idx = None
         self._drag_y = 0.0
-        root = QVBoxLayout(self)
+        root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(8)
-        hint = QLabel("左栏点一下加到右栏，右栏按住 ⠿ 拖动排序；保存后按这个顺序逐个发射。", self)
-        hint.setObjectName("Faint")
-        hint.setWordWrap(True)
-        root.addWidget(hint)
+        root.setSpacing(12)
 
-        cols = QHBoxLayout()
-        cols.setSpacing(12)
-        left_box = QVBoxLayout()
-        left_box.setSpacing(6)
-        left_title = QLabel("可选炸弹（点一下就加到右边）", self)
-        left_title.setObjectName("ColumnTitle")
-        left_box.addWidget(left_title)
-        left_scroll = _ScrollColumn(self)
+        left_card = Card("可选炸弹", self, shadow=True)
+        left_card.add(_field_hint("点一下加到右边", left_card))
+        left_scroll = _ScrollColumn(left_card)
         for name in BOMB_NAMES:
             row = _ClickableRow(left_scroll.widget())
             rl = QHBoxLayout(row)
@@ -193,24 +316,20 @@ class BombQueueEditor(QWidget):
             row.clicked.connect(lambda n=name: self._add(n))
             left_scroll.body_layout.addWidget(row)
         left_scroll.body_layout.addStretch(1)
-        left_box.addWidget(left_scroll, 1)
-        cols.addLayout(left_box, 1)
+        left_card.add(left_scroll, 1)
+        root.addWidget(left_card, 1)
 
-        right_box = QVBoxLayout()
-        right_box.setSpacing(6)
-        right_title = QLabel("发射顺序（按住 ⠿ 拖动排序，− 删除）", self)
-        right_title.setObjectName("ColumnTitle")
-        right_box.addWidget(right_title)
-        self._right = _ScrollColumn(self)
+        right_card = Card("发射顺序", self, shadow=True)
+        right_card.add(_field_hint("按住 ⠿ 拖动排序，− 删除", right_card))
+        self._right = _ScrollColumn(right_card)
         self._rows_lay = self._right.body_layout
         self._empty = QLabel("队列为空（保存后不会发射炸弹）", self._right.widget())
-        self._empty.setObjectName("Faint")
+        self._empty.setObjectName("FieldHint")
         self._empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._rows_lay.addWidget(self._empty)
         self._rows_lay.addStretch(1)
-        right_box.addWidget(self._right, 1)
-        cols.addLayout(right_box, 1)
-        root.addLayout(cols, 1)
+        right_card.add(self._right, 1)
+        root.addWidget(right_card, 1)
 
         for name in self._queue:
             self._append_row(name)
@@ -313,89 +432,98 @@ class BombQueueEditor(QWidget):
         return list(self._queue)
 
 
-class ScriptParamDialog(_BaseDialog):
+def _val_chip(text: str, parent=None) -> QLabel:
+    lbl = QLabel(text, parent)
+    lbl.setObjectName("Chip")
+    lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    return lbl
+
+
+def _empty_chip(text: str, parent=None) -> QLabel:
+    lbl = QLabel(text, parent)
+    lbl.setObjectName("ChipEmpty")
+    lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    return lbl
+
+
+class ScriptParamDialog(CardDialog):
     """脚本参数窗：直接读 cfg.scripts.items[name] 填表，点确定后由 apply() 写回。"""
 
     def __init__(self, parent, name: str, item_cfg: dict):
-        super().__init__(parent, "%s · 参数设置" % name)
+        subtitle, badge = _PARAM_META.get(name, ("参数设置", name[:1].upper()))
+        colors = SCRIPT_BADGE_COLORS.get(name, PINK_BADGE)
+        tag = "每轮运行一次" if name == "AutoFarm" else ""
+        super().__init__(parent, name, subtitle, badge, colors, tag)
         self.name = name
         self._item = item_cfg
         self._fields: dict[str, QWidget] = {}
         builder = getattr(self, "_build_%s" % name.lower(), None)
         if builder is not None:
             builder()
-        self._add_buttons()
+        self.add_buttons()
 
     # ---- 小工具
 
-    def _add_check(self, key: str, text: str) -> QCheckBox:
-        box = QCheckBox(text, self)
+    def _add_check(self, key: str, text: str, card: Card | None = None) -> QCheckBox:
+        box = QCheckBox(text, card or self)
         box.setChecked(bool(self._item.get(key, False)))
-        self._root.addWidget(box)
+        if card is not None:
+            card.add(box)
+        else:
+            self._root.addWidget(box)
         self._fields[key] = box
         return box
 
-    def _add_spin(self, key: str, label: str, lo: int, hi: int,
-                  suffix: str = "", step: int = 1) -> QSpinBox:
-        row = QHBoxLayout()
-        row.addWidget(QLabel(label, self))
-        row.addStretch(1)
+    def _make_spin(self, key: str, lo: int, hi: int, suffix: str = "",
+                   step: int = 1) -> QSpinBox:
         spin = QSpinBox(self)
         spin.setRange(lo, hi)
         spin.setSingleStep(step)
-        spin.setSuffix(suffix)
+        if suffix:
+            spin.setSuffix(suffix)
         try:
             value = int(self._item.get(key, lo))
         except (TypeError, ValueError):
             value = lo
         spin.setValue(max(lo, min(hi, value)))
-        row.addWidget(spin)
-        self._root.addLayout(row)
         self._fields[key] = spin
         return spin
 
     # ---- 各脚本表单
 
     def _build_drone(self):
-        self._add_check("upgrade", "自动升级（Drone）")
-        self._add_check("buy_oil", "自动买油")
-        self._add_check("refuel", "自动加燃料")
+        card = self.add_card("自动行为")
+        self._add_check("upgrade", "自动升级（Drone）", card)
+        self._add_check("buy_oil", "自动买油", card)
+        self._add_check("refuel", "自动加燃料", card)
 
     def _build_lootbug(self):
-        self._add_spin("drift_threshold", "漂移阈值（计数）", 20, 600, "", 5)
+        card = self.add_card("漂移判定")
+        spin = self._make_spin("drift_threshold", 20, 600, "", 5)
+        self.add_field_row(card, "漂移阈值（计数）", spin)
 
     def _build_bomb(self):
-        self.setMinimumWidth(660)
-        self.resize(700, 540)
+        self.setMinimumWidth(700)
+        self.resize(720, 560)
         self._bomb_editor = BombQueueEditor(list(self._item.get("queue") or []), self)
         self._root.addWidget(self._bomb_editor, 1)
-        self._custom_buttons = True
-        foot = QHBoxLayout()
-        foot.setSpacing(8)
-        cb = QCheckBox("发完关闭面板", self)
+        foot = QWidget(self)
+        foot_lay = QHBoxLayout(foot)
+        foot_lay.setContentsMargins(0, 0, 0, 0)
+        foot_lay.setSpacing(8)
+        cb = QCheckBox("发完关闭面板", foot)
         cb.setChecked(bool(self._item.get("close_panel", False)))
         self._fields["close_panel"] = cb
-        foot.addWidget(cb)
-        self._bomb_count = QLabel("", self)
+        foot_lay.addWidget(cb)
+        self._bomb_count = QLabel("", foot)
         self._bomb_count.setObjectName("CountLabel")
-        foot.addWidget(self._bomb_count)
-        foot.addStretch(1)
-        clear_btn = QPushButton("清空列表", self)
+        foot_lay.addWidget(self._bomb_count)
+        clear_btn = QPushButton("清空列表", foot)
         clear_btn.setObjectName("ToolBtn")
         clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         clear_btn.clicked.connect(self._bomb_editor.clear)
-        foot.addWidget(clear_btn)
-        cancel = QPushButton("取消", self)
-        cancel.setObjectName("GhostBtn")
-        cancel.setCursor(Qt.CursorShape.PointingHandCursor)
-        cancel.clicked.connect(self.reject)
-        foot.addWidget(cancel)
-        ok = QPushButton("保存", self)
-        ok.setObjectName("PrimaryBtn")
-        ok.setCursor(Qt.CursorShape.PointingHandCursor)
-        ok.clicked.connect(self.accept)
-        foot.addWidget(ok)
-        self._root.addLayout(foot)
+        foot_lay.addWidget(clear_btn)
+        self.add_footer_left(foot)
         self._bomb_editor.changed.connect(self._update_bomb_count)
         self._update_bomb_count()
 
@@ -403,26 +531,139 @@ class ScriptParamDialog(_BaseDialog):
         self._bomb_count.setText("共 %d 发" % len(self._bomb_editor.queue()))
 
     def _build_obelisk(self):
-        self._add_spin("hold_seconds", "长按时长（秒）", 5, 180, " 秒")
-        self._add_spin("cooldown_seconds", "固定冷却（秒）", 0, 600, " 秒", 5)
+        card = self.add_card("时间参数")
+        hold = self._make_spin("hold_seconds", 5, 180, " 秒")
+        self.add_field_row(card, "长按时长（秒）", hold)
+        self.add_divider(card)
+        cool = self._make_spin("cooldown_seconds", 0, 600, " 秒", 5)
+        self.add_field_row(card, "固定冷却（秒）", cool)
 
     def _build_event(self):
-        row = QHBoxLayout()
-        row.addWidget(QLabel("拾取模式", self))
-        row.addStretch(1)
+        card = self.add_card("拾取规则")
         combo = QComboBox(self)
+        combo.setFixedWidth(220)
         current = self._item.get("pick_mode") or "resource_gift"
         for mode in EVENT_MODES:
             combo.addItem(EVENT_MODE_LABELS.get(mode, mode), mode)
         idx = combo.findData(current)
         combo.setCurrentIndex(idx if idx >= 0 else 0)
-        row.addWidget(combo)
-        self._root.addLayout(row)
         self._fields["pick_mode"] = combo
-        self._add_spin("gift_quiet_minutes", "gift 沉寂时间（分钟）", 1, 1440, " 分", 5)
+        self.add_field_row(card, "拾取模式", combo)
+        self.add_divider(card)
+        gift = self._make_spin("gift_quiet_minutes", 1, 1440, " 分", 5)
+        self.add_field_row(card, "gift 沉寂时间", gift,
+                           hint="发现一次 gift 后这么多分钟内不再重复点")
 
     def _build_codes(self):
-        self._add_spin("interval_hours", "检查间隔（小时）", 1, 24, " 小时")
+        card = self.add_card("检查频率")
+        spin = self._make_spin("interval_hours", 1, 24, " 小时")
+        self.add_field_row(card, "检查间隔（小时）", spin)
+
+    # ---- AutoFarm
+
+    def _build_autofarm(self):
+        self.setMinimumWidth(540)
+        # 运行模式
+        card = self.add_card("运行模式")
+        tip = _field_hint("改完下一轮生效", card)
+        card.add_title_widget(tip)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        combo = QComboBox(self)
+        combo.setFixedWidth(190)
+        for mode, label in AUTOFARM_MODE_LABELS:
+            combo.addItem(label, mode)
+        current = str(self._item.get("mode") or "statue")
+        idx = combo.findData(current)
+        combo.setCurrentIndex(idx if idx >= 0 else 0)
+        row.addWidget(combo, 0, Qt.AlignmentFlag.AlignTop)
+        desc = _field_hint("", card)
+        row.addWidget(desc, 1)
+        card.add_layout(row)
+        self._fields["mode"] = combo
+        self._af_mode_desc = desc
+
+        def _sync_desc():
+            self._af_mode_desc.setText(AUTOFARM_MODE_DESCRIPTIONS.get(
+                str(combo.currentData() or "statue"), ""))
+
+        combo.currentIndexChanged.connect(lambda _i: _sync_desc())
+        _sync_desc()
+        # 当前记录
+        rec_card = self.add_card("当前记录")
+        self._af_clear_btn = QPushButton("清除记录", rec_card)
+        self._af_clear_btn.setObjectName("SoftBtn")
+        self._af_clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._af_clear_btn.clicked.connect(self._af_clear_records)
+        rec_card.add_title_widget(self._af_clear_btn)
+
+        self._af_contract_chip = _empty_chip("未记录", rec_card)
+        self.add_field_row(rec_card, "Contract 预设", self._af_contract_chip)
+        self.add_divider(rec_card)
+        right_box = QWidget(rec_card)
+        right_lay = QVBoxLayout(right_box)
+        right_lay.setContentsMargins(0, 0, 0, 0)
+        right_lay.setSpacing(2)
+        self._af_statue_title = QLabel("无", right_box)
+        self._af_statue_title.setObjectName("RecordTitle")
+        self._af_statue_title.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        right_lay.addWidget(self._af_statue_title)
+        self._af_statue_status = QLabel("", right_box)
+        self._af_statue_status.setObjectName("FieldHint")
+        self._af_statue_status.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        right_lay.addWidget(self._af_statue_status)
+        self.add_field_row(rec_card, "雕像达标记录", right_box)
+        self._af_refresh_records()
+
+    def _af_refresh_records(self):
+        from ...config import AUTOFARM_STATE_PATH
+        from ...engine.scripts.autofarm import load_autofarm_state
+        state = load_autofarm_state(AUTOFARM_STATE_PATH)
+        preset = state.get("contract_preset") or ""
+        if preset in ("bar", "vein", "star"):
+            text = preset.capitalize()
+            name = "Chip"
+        else:
+            text = "未记录"
+            name = "ChipEmpty"
+        self._af_contract_chip.setText(text)
+        if self._af_contract_chip.objectName() != name:
+            self._af_contract_chip.setObjectName(name)
+            style = self._af_contract_chip.style()
+            style.unpolish(self._af_contract_chip)
+            style.polish(self._af_contract_chip)
+        wait = state.get("statue_wait")
+        if isinstance(wait, dict):
+            set_id = int(wait.get("set") or 3)
+            world = {1: 1, 2: 3, 3: 4}.get(set_id, 1)
+            stage_cn = {"gilded": "镀金", "normal": "建造",
+                        "platinized": "白金化"}.get(str(wait.get("stage")), str(wait.get("stage")))
+            self._af_statue_title.setText("W%d %s #%d"
+                                          % (world, stage_cn, int(wait.get("step") or 0)))
+            if wait.get("status") == "waiting_gems":
+                gems = float(wait.get("gems_need") or 0.0)
+                if gems >= 1.0 and abs(gems - round(gems)) < 1e-6:
+                    gems_txt = "{:,}".format(int(round(gems)))
+                else:
+                    gems_txt = ("%.3f" % gems).rstrip("0").rstrip(".")
+                status = "资源已齐 · 等 %s 钻石" % gems_txt
+            else:
+                status = "条件已齐 · 已通知，待手动镀金"
+            self._af_statue_status.setText(status)
+            self._af_statue_status.setVisible(True)
+        else:
+            self._af_statue_title.setText("无")
+            self._af_statue_status.setText("")
+            self._af_statue_status.setVisible(False)
+        self._af_clear_btn.setEnabled(bool(preset or wait))
+
+    def _af_clear_records(self):
+        from ...config import AUTOFARM_STATE_PATH
+        from ...engine.scripts.autofarm import clear_autofarm_records
+        clear_autofarm_records(AUTOFARM_STATE_PATH)
+        self._af_refresh_records()
 
     # ---- 写回
 

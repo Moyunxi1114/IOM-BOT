@@ -283,6 +283,18 @@ class ScriptsPage(QWidget):
 
     # ------------------------------------------------------------ 交互
 
+    def set_item_enabled(self, name: str, enabled: bool):
+        """控制器收到引擎 on_item_off 后静默回写各行开关（不重复触发保存）。"""
+        item = self.cfg.scripts.items.get(name)
+        if item is None:
+            return
+        item["enabled"] = bool(enabled)
+        row = self._rows.get(name)
+        if row is not None:
+            row.switch.setChecked(bool(enabled))
+            row.set_enabled_visual(bool(enabled))
+        self._refresh_counts()
+
     def _on_row_toggled(self, name: str, checked: bool):
         item = self.cfg.scripts.items.setdefault(name, {})
         item["enabled"] = bool(checked)

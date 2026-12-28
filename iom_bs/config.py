@@ -43,12 +43,27 @@ ICON_PATH = os.path.join(ASSETS_DIR, "app.ico")
 
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 TEMPLATE_DIR = os.path.join(BASE_DIR, "templates")
+DATA_DIR = os.path.join(getattr(sys, "_MEIPASS", BASE_DIR), "data")
 MODELS_DIR = os.path.join(BASE_DIR, "models", "rapidocr")
 LOGS_DIR = os.path.join(BASE_DIR, "logs")
 CARD_SHOT_DIR = os.path.join(LOGS_DIR, "card-shots")
 CONFIG_BACKUP_DIR = os.path.join(LOGS_DIR, "config-backup")
 FREEZE_DUMP_DIR = os.path.join(LOGS_DIR, "freeze-dump")
 CODES_STATE_PATH = os.path.join(LOGS_DIR, "codes-state.json")
+GAME_JSON_PATH = os.path.join(LOGS_DIR, "game-stats.json")
+AUTOFARM_STATE_PATH = os.path.join(LOGS_DIR, "autofarm-state.json")
+BEST_FLOOR_DATA_PATH = os.path.join(DATA_DIR, "best_floor_data.json")
+STATUE_COSTS_DATA_PATH = os.path.join(DATA_DIR, "statue_costs.json")
+STARGAZING_DATA_PATH = os.path.join(DATA_DIR, "stargazing_data.json")
+STATUE_CACHE_PATH = os.path.join(LOGS_DIR, "statue-wiki-cache.json")
+STARGAZING_CACHE_PATH = os.path.join(LOGS_DIR, "stargazing-wiki-cache.json")
+STATUE_STAGES = ("normal", "gilded", "platinized")
+STATUE_STAGE_LABELS = {
+    "normal": "建造 (Normal)",
+    "gilded": "镀金 (Gilded)",
+    "platinized": "白金化 (Platinized)",
+}
+AUTOFARM_MODES = ("statue", "stargaze", "blackhole")
 
 # ---------------------------------------------------------------- 脚本归属常量
 
@@ -375,6 +390,13 @@ def _merge_items(raw_items, defaults: dict, warnings: list) -> dict:
                                          min(CODES_INTERVAL_MAX_HOURS, value))
                 elif value is not None:
                     warnings.append("%s 类型不符，已回退默认值" % path)
+                continue
+            if key == "mode":
+                value = user.get("mode")
+                if isinstance(value, str) and value in AUTOFARM_MODES:
+                    out[name][key] = value
+                elif value is not None:
+                    warnings.append("%s 取值未知，已回退默认值" % path)
                 continue
             out[name][key] = _take(user, key, default, warnings, path)
     return out

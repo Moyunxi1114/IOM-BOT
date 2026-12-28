@@ -37,10 +37,10 @@ from ..vision import (
 from .recognizers import Recognizer
 from .recovery import Recovery
 from .scripts import (
-    ArcanistScriptMixin, BombScriptMixin, CardScriptMixin, CodesScriptMixin,
-    DroneScriptMixin, EventScriptMixin, FounderLootfrogScriptMixin,
-    LootbugScriptMixin, ObeliskScriptMixin, SequenceScriptMixin,
-    StoreScriptMixin,
+    ArcanistScriptMixin, AutoFarmScriptMixin, BombScriptMixin, CardScriptMixin,
+    CodesScriptMixin, DroneScriptMixin, EventScriptMixin,
+    FounderLootfrogScriptMixin, GameActionsMixin, LootbugScriptMixin,
+    ObeliskScriptMixin, SequenceScriptMixin, StoreScriptMixin,
 )
 from .scripts.event import (
     EVENT_GIFT_CHECK_INTERVAL, GapReason, event_mode, gift_rest_minutes,
@@ -113,6 +113,8 @@ def template_status() -> TemplateStatus:
 
 
 class Engine(
+    GameActionsMixin,
+    AutoFarmScriptMixin,
     EventScriptMixin,
     ArcanistScriptMixin,
     CodesScriptMixin,
@@ -160,6 +162,8 @@ class Engine(
         self._obelisk_ready_at = 0.0
         # Codes 到点检查闸门时间；启动时从状态文件 next_check_at 恢复，重启不重置
         self._codes_ready_at = 0.0
+        # AutoFarm Game JSON 下次同步时间（monotonic）；启动时从缓存 next_update_at 恢复
+        self._game_json_ready_at = 0.0
         # gift 模式拾取成功后的沉寂截止时间；每次开始运行（新 Engine）清零
         self._gift_ready_at = 0.0
         self._cur_name = None
@@ -517,6 +521,21 @@ class Engine(
             except Exception:
                 pass
 
+    def _set_item_param(self, name, key, value):
+        """脚本运行期更新自身参数（如 AutoFarm 模式纠偏），并通过回调持久化到界面配置。"""
+        with self._lock:
+            item = (self._cfg.get("items") or {}).get(name)
+            if not isinstance(item, dict):
+                return False
+            item[key] = value
+        cb = getattr(self._callbacks, "on_item_param", None)
+        if cb is not None:
+            try:
+                cb(name, key, value)
+            except Exception:
+                pass
+        return True
+
     def _gap_seconds_now(self):
         """当前配置下的执行间隔（秒），每轮结束前重读，运行中改也能生效。"""
         with self._lock:
@@ -616,7 +635,8 @@ class Engine(
             item = dict(self._cfg.get("items", {}).get(name, {}) or {})
         action = str(item.get("action", "")).lower()
         if action in ("grid_click", "bomb_grid", "event_farm",
-                      "clear_card_popups", "essence_balance", "codes_redeem"):
+                      "clear_card_popups", "essence_balance", "codes_redeem",
+                      "autofarm_run"):
             return True
         return (templates.get(item.get("trigger") or name) is not None
                 or bool(item.get("trigger_pos")))
@@ -1167,6 +1187,7 @@ class Engine(
             self._log("脚本注册表检查：%s" % issue)
         self._restore_gift_rest()
         self._restore_codes_gate()
+        self._restore_game_json_gate()
         templates, missing = load_templates()
         self._templates = templates
         self._prepared_templates = prepare_templates(templates)
@@ -1512,7 +1533,7 @@ class Engine(
         trigger_pos = item.get("trigger_pos")
         if (action not in ("grid_click", "bomb_grid", "event_farm",
                            "clear_card_popups", "essence_balance",
-                           "codes_redeem")
+                           "codes_redeem", "autofarm_run")
                 and trigger is None and not trigger_pos):
             return None, {"status": "not_ready", "attempted": False}
 
@@ -1542,6 +1563,8 @@ class Engine(
             return self._run_arcanist_action(name, item, last_run, done)
         if action == "codes_redeem":
             return self._run_codes_action(name, item, last_run, done)
+        if action == "autofarm_run":
+            return self._run_autofarm_action(name, item, last_run, done)
         return None
 
     def _locate_action_target(self, name, item, frame, trigger_pos, threshold):

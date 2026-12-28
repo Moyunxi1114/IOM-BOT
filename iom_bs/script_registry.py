@@ -30,6 +30,13 @@ class ScriptSpec:
 
 SCRIPT_SPECS = (
     ScriptSpec(
+        name="AutoFarm", branch="main", description="自动切层刷资源",
+        badge_colors=("#FFE8D6", "#C7600F"),
+        has_param_dialog=True, needs_root_named_template=False,
+        non_prompt_shot_prefixes=("autofarm",), gap_once=False,
+        default_item={"enabled": False, "mode": "statue"},
+    ),
+    ScriptSpec(
         name="Card", branch="main", description="抽卡牌",
         badge_colors=("#EFE7FB", "#7A52C7"),
         has_param_dialog=False, needs_root_named_template=False,

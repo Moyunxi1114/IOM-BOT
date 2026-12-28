@@ -1,0 +1,847 @@
+# -*- coding: utf-8 -*-
+"""AutoFarm 可复用动作原语：Game JSON 同步、切层、Suits、雕像 OCR、观星/黑洞操作。"""
+
+from __future__ import annotations
+
+import time
+
+from ...codes import format_clock
+from ...config import GAME_JSON_PATH
+from ...game_json import (
+    DRONE_SUIT_INDEX, GAME_JSON_INTERVAL_DEFAULT, GAME_JSON_RETRY_SECONDS,
+    drone_slot_cap_from_stats, load_game_json_cache, owned_drones_from_stats,
+    read_adb_clipboard, read_windows_clipboard, save_game_json_cache,
+    validate_game_stats_payload, write_windows_clipboard,
+)
+from ...stargazing import ROTATION_KEYS
+from ...statues import STAR_INDEX
+from ...vision import (
+    CONSTRUCT_ENTRY_POS, CONSTRUCT_MENU_POS, CONSTRUCT_STATUES_POS,
+    DRONE_ENTRY_POS, DRONE_MENU_POS, DRONE_SUITS_TAB_POS,
+    FLOOR_BTN_POS, FLOOR_CLOSE_POS, FLOOR_GRID_DY, FLOOR_GRID_X,
+    FLOOR_GRID_Y0, FLOOR_WORLD_POS, MAIN_AUTO_POS,
+    MINECART_CLOSE_POS, MINECART_ENTRY_POS,
+    STARGAZING_BLACK_HOLE_FEED_POS, STARGAZING_ENTRY_POS,
+    STARGAZING_MENU_POS, STARGAZING_SCROLL_DOWN, STARGAZING_SCROLL_UP,
+    STARGAZING_TAB_POS, STARGAZING_WISH_POS,
+    STARGAZING_WISH_ROTATION_POS, STAR_HIDE_CHECK_POS, STAR_HIDE_MENU_POS,
+    STATS_ENTRY_POS, STATS_EXPORT_POS, STATS_MENU_POS, STATS_SCROLL_END,
+    STATS_SCROLL_START, STATS_SCROLL_TIMES,
+)
+
+_WORLD_FLOOR_START = {1: 1, 2: 43, 3: 73, 4: 103}
+
+
+def floor_to_world_and_pos(floor: int) -> tuple[int, tuple[int, int]]:
+    """把 1..132 层号映射为 (world 1..4, 弹窗内按钮基准坐标)。"""
+    f = max(1, min(132, int(floor)))
+    world = 1 if f <= 42 else (2 if f <= 72 else (3 if f <= 102 else 4))
+    start = _WORLD_FLOOR_START[world]
+    offset = f - start
+    x = FLOOR_GRID_X[offset % 2]
+    y = FLOOR_GRID_Y0 + FLOOR_GRID_DY * (offset // 2)
+    return world, (x, y)
+
+
+def drone_suit_center(suit_name: str) -> tuple[int, int] | None:
+    """Suits 网格点击中心（基准 1080×1920，见方案 §9）。"""
+    idx = DRONE_SUIT_INDEX.get(suit_name)
+    if idx is None:
+        return None
+    return (140 + 200 * (idx % 5), 540 + 128 * (idx // 5))
+
+
+def best_wish_rotation(star_name: str, data: dict) -> tuple[str | None, int | None, int]:
+    """Wish 最优列：负面标志数最少 → 楼层最高 → A~E 顺序。"""
+    rot_map = ((data.get("star_floors") or {}).get(star_name) or {})
+    best_key = None
+    best = (None, None, 0)
+    for idx, rot in enumerate(ROTATION_KEYS):
+        info = rot_map.get(rot)
+        if not info:
+            continue
+        neg = int(bool(info.get("reduced_game_speed")))
+        neg += int(bool(info.get("reduced_bomb_recharge")))
+        floor = int(info.get("floor", 0) or 0)
+        key = (neg, -floor, idx)
+        if best_key is None or key < best_key:
+            best_key = key
+            best = (rot, floor, neg)
+    return best
+
+
+class GameActionsMixin:
+    """底层游戏交互原语（动作失败都留截图/日志，不静默乱点）。"""
+
+    # ---------- 基础点击 / 滑动 / 轮询
+
+    def _af_click(self, pos, press_ms=None):
+        x, y = self._scale_point(pos)
+        return self._click(x, y, press_ms=press_ms)
+
+    def _af_swipe(self, start, end, duration=0.35, settle=0.45):
+        if self._stop_flag.is_set() or self._round_invalid:
+            return False
+        p1 = self._scale_point(start)
+        p2 = self._scale_point(end)
+        try:
+            self._device.drag(p1, p2, duration=duration)
+        except Exception:
+            return False
+        try:
+            self._wait_scroll_settle(settle)
+        except Exception:
+            if not self._sleep(0.25):
+                return False
+        return not self._stop_flag.is_set()
+
+    # ---------- Game JSON 同步（Stats → Export 红→橙→红 → 剪贴板）
+
+    def _restore_game_json_gate(self):
+        """启动时从 logs\\game-stats.json 恢复下次更新时间（重启续期）。"""
+        self._game_json_ready_at = 0.0
+        rec, ok = load_game_json_cache(GAME_JSON_PATH)
+        if not ok:
+            return
+        remain = float(rec.get("next_update_at") or 0.0) - time.time()
+        remain = min(remain, 1440 * 60.0)
+        if remain > 0:
+            self._game_json_ready_at = time.monotonic() + remain
+            self._log("游戏JSON 距离下次更新还有 %.0f 分钟（%s）"
+                      % (remain / 60.0, format_clock(rec["next_update_at"])))
+
+    def _af_game_stats(self) -> dict | None:
+        rec, ok = load_game_json_cache(GAME_JSON_PATH)
+        if not ok:
+            return None
+        stats = (rec.get("data") or {}).get("stats")
+        return stats if isinstance(stats, dict) else None
+
+    def _maybe_sync_game_json_before_round(self):
+        """AutoFarm 轮前：缓存缺失或到期（30 分钟）才进 Stats 导出，失败冷却 5 分钟。"""
+        if self._stop_flag.is_set() or self._round_invalid:
+            return False
+        rec, ok = load_game_json_cache(GAME_JSON_PATH)
+        now = time.time()
+        if ok and float(rec.get("next_update_at") or 0.0) > now:
+            remain = float(rec["next_update_at"]) - now
+            self._game_json_ready_at = time.monotonic() + remain
+            return True
+        if time.monotonic() < getattr(self, "_game_json_ready_at", 0.0):
+            return False
+        return self._sync_game_json()
+
+    def _sync_game_json(self) -> bool:
+        """进 Stats → 滚底 → 红→橙→红点击 Export → 读取并还原剪贴板 → 落盘。"""
+        if self._stop_flag.is_set() or self._round_invalid:
+            return False
+        if not self._ensure_main("AutoFarm"):
+            self._game_json_ready_at = time.monotonic() + GAME_JSON_RETRY_SECONDS
+            return False
+        self._log("AutoFarm 开始同步 Game JSON（Stats → Export）")
+        orig_clip, orig_clip_ok = read_windows_clipboard()
+        orig_is_json = bool(orig_clip_ok and orig_clip
+                            and validate_game_stats_payload(orig_clip)[0] is not None)
+        exported_raw = ""
+        entered = False
+        try:
+            self._af_click(STATS_MENU_POS)
+            if not self._sleep(0.35):
+                return False
+            self._af_click(STATS_ENTRY_POS, press_ms=150)
+            if not self._sleep(0.5):
+                return False
+            entered = True
+            for _ in range(STATS_SCROLL_TIMES):
+                if not self._af_swipe(STATS_SCROLL_START, STATS_SCROLL_END,
+                                      duration=0.38, settle=0.45):
+                    return False
+            frame = self._grab_checked(0.4)
+            btn_state = self._recognizer.stats_export_state(frame) if frame is not None else "none"
+            if btn_state == "none":
+                self._af_swipe(STATS_SCROLL_START, STATS_SCROLL_END,
+                               duration=0.38, settle=0.45)
+                frame = self._grab_checked(0.4)
+                btn_state = self._recognizer.stats_export_state(frame) if frame is not None else "none"
+            if btn_state == "none":
+                shot = self._recognizer.save_shot(frame, "AutoFarm stats export miss", force=True)
+                self._log("AutoFarm Game JSON 同步失败：未识别到 Export 按钮%s"
+                          % ((" ｜ 截图：" + shot) if shot else ""))
+                self._game_json_ready_at = time.monotonic() + GAME_JSON_RETRY_SECONDS
+                return False
+            # 红→橙→红：进页即橙（上次只点了一下）则只点一次复位并导出
+            if btn_state == "red":
+                self._af_click(STATS_EXPORT_POS, press_ms=140)
+                if not self._sleep(0.35):
+                    return False
+            self._af_click(STATS_EXPORT_POS, press_ms=140)
+            if not self._sleep(0.45):
+                return False
+            adb_input = getattr(self._device, "_input", None)
+            adb_text = read_adb_clipboard(adb_input)
+            if adb_text:
+                exported_raw = adb_text
+            else:
+                for attempt in range(6):
+                    win_text, win_ok = read_windows_clipboard()
+                    if win_ok and win_text:
+                        cand, _ = validate_game_stats_payload(win_text)
+                        if cand is not None:
+                            if not orig_is_json or win_text != orig_clip or attempt >= 3:
+                                exported_raw = win_text
+                                break
+                    if attempt < 5 and not self._sleep(0.3):
+                        break
+        finally:
+            if orig_clip_ok:
+                try:
+                    write_windows_clipboard(orig_clip)
+                except Exception:
+                    pass
+            if entered and not self._stop_flag.is_set() and not self._round_invalid:
+                self._back_to_main(quiet=True)
+        data, err = validate_game_stats_payload(exported_raw)
+        if data is None:
+            shot = self._recognizer.save_shot(
+                self._grab_checked(0.2), "AutoFarm stats clipboard bad", force=True)
+            self._log("AutoFarm Game JSON 同步失败：%s（5 分钟后重试）%s"
+                      % (err or "剪贴板为空", (" ｜ 截图：" + shot) if shot else ""))
+            self._game_json_ready_at = time.monotonic() + GAME_JSON_RETRY_SECONDS
+            return False
+        now = time.time()
+        interval = GAME_JSON_INTERVAL_DEFAULT * 60.0
+        next_at = now + interval
+        if not save_game_json_cache(GAME_JSON_PATH, data, fetched_at=now,
+                                    next_update_at=next_at):
+            self._log("AutoFarm Game JSON 写入 logs\\game-stats.json 失败（5 分钟后重试）")
+            self._game_json_ready_at = time.monotonic() + GAME_JSON_RETRY_SECONDS
+            return False
+        self._game_json_ready_at = time.monotonic() + interval
+        st = data.get("stats") or {}
+        self._log("AutoFarm Game JSON 更新完成（%s，当前第 %d 层，下次更新 %s）"
+                  % (data.get("version") or "?",
+                     int(float(st.get("current_floor", 0) or 0)),
+                     format_clock(next_at)))
+        return True
+
+    # ---------- 切层
+
+    def _ensure_auto_floor_off(self) -> bool:
+        frame = self._grab_checked(0.35)
+        if frame is None:
+            return False
+        if not self._recognizer.main_auto_floor_on(frame):
+            return True
+        self._af_click(MAIN_AUTO_POS)
+        self._log("AutoFarm 检测到右侧 Auto 自动推层开启，已点击关闭")
+        hit, after = self._poll_frame(
+            lambda f: not self._recognizer.main_auto_floor_on(f), 1.2)
+        if hit:
+            return True
+        if after is not None:
+            self._af_click(MAIN_AUTO_POS)
+            hit, _ = self._poll_frame(
+                lambda f: not self._recognizer.main_auto_floor_on(f), 1.0)
+            return bool(hit)
+        return False
+
+    def _switch_floor(self, target_floor: int) -> bool:
+        """从主界面切到目标楼层（1..132）；切层前先关闭右侧 Auto。"""
+        if self._stop_flag.is_set() or self._round_invalid:
+            return False
+        if not self._ensure_main("AutoFarm"):
+            return False
+        if not self._ensure_auto_floor_off():
+            self._log("AutoFarm 切楼层中止：无法确认右侧 Auto 自动推层已关闭")
+            return False
+        world, floor_pt = floor_to_world_and_pos(target_floor)
+        self._af_click(FLOOR_BTN_POS)
+        cur_world, frame = self._poll_frame(
+            lambda f: self._recognizer.floor_popup_world(f), 1.6)
+        if cur_world is None:
+            shot = self._recognizer.save_shot(frame, "AutoFarm floor popup fail", force=True)
+            self._log("AutoFarm 切楼层失败：未打开楼层弹窗%s"
+                      % ((" ｜ 截图：" + shot) if shot else ""))
+            self._back_to_main(quiet=True)
+            return False
+        if cur_world != world:
+            self._af_click(FLOOR_WORLD_POS[world])
+            hit, frame = self._poll_frame(
+                lambda f: self._recognizer.floor_popup_world(f) == world, 1.2)
+            if not hit:
+                shot = self._recognizer.save_shot(frame, "AutoFarm floor world fail", force=True)
+                self._log("AutoFarm 切楼层失败：World %d 页签未选中%s"
+                          % (world, (" ｜ 截图：" + shot) if shot else ""))
+                self._back_to_main(quiet=True)
+                return False
+        self._af_click(floor_pt)
+        hit_close, after = self._poll_frame(
+            lambda f: self._recognizer.floor_popup_world(f) is None, 1.5)
+        if not hit_close:
+            self._af_click(FLOOR_CLOSE_POS)
+            if not self._sleep(0.25):
+                return False
+            shot = self._recognizer.save_shot(after, "AutoFarm floor tap fail", force=True)
+            self._log("AutoFarm 切到第 %d 层未生效（可能未解锁）%s"
+                      % (int(target_floor), (" ｜ 截图：" + shot) if shot else ""))
+            self._back_to_main(quiet=True)
+            return False
+        self._log("AutoFarm 已切换至第 %d 层（World %d）" % (int(target_floor), world))
+        return True
+
+    # ---------- 无人机 Suits
+
+    def _switch_drone_suits(self, target_suits: list[str]) -> bool:
+        """Suits 页差量切换（先卸多余再装缺少，每次点击后按 2px 白条复核）。"""
+        want = [s for s in target_suits if s in DRONE_SUIT_INDEX]
+        stats = self._af_game_stats()
+        if stats:
+            owned = owned_drones_from_stats(stats)
+            want = [s for s in want if s in owned][:drone_slot_cap_from_stats(stats)]
+        if not want:
+            self._log("AutoFarm 无人机 Suits：无可用目标套装")
+            return False
+        if self._stop_flag.is_set() or self._round_invalid:
+            return False
+        if not self._ensure_main("AutoFarm"):
+            return False
+        entered = False
+        try:
+            self._af_click(DRONE_MENU_POS)
+            if not self._sleep(0.35):
+                return False
+            self._af_click(DRONE_ENTRY_POS, press_ms=150)
+            if not self._sleep(0.4):
+                return False
+            self._af_click(DRONE_SUITS_TAB_POS, press_ms=150)
+            if not self._sleep(0.45):
+                return False
+            entered = True
+            frame = self._grab_checked(0.35)
+            if frame is None:
+                return False
+            current = self._recognizer.read_drone_suits_equipped(frame)
+            want_set = set(want)
+            cur_set = set(current)
+            if cur_set == want_set:
+                self._log("AutoFarm 无人机 Suits 已与目标一致，无需切换")
+                return True
+
+            def toggle(suit, expect_set):
+                pt = drone_suit_center(suit)
+                if pt is None:
+                    return False
+                self._af_click(pt)
+                hit, _f = self._poll_frame(
+                    lambda f: set(self._recognizer.read_drone_suits_equipped(f)) == expect_set,
+                    1.2)
+                return bool(hit)
+
+            # 先卸多余
+            for suit in [s for s in current if s not in want_set]:
+                expect = set(self._recognizer.read_drone_suits_equipped(
+                    self._grab_checked(0.2) or frame))
+                expect.discard(suit)
+                if not toggle(suit, expect):
+                    frame = self._grab_checked(0.25) or frame
+            # 再装缺少
+            for suit in [s for s in want if s not in cur_set]:
+                expect = set(self._recognizer.read_drone_suits_equipped(
+                    self._grab_checked(0.2) or frame))
+                expect.add(suit)
+                if not toggle(suit, expect):
+                    frame = self._grab_checked(0.25) or frame
+            check = self._grab_checked(0.35)
+            after_set = set(self._recognizer.read_drone_suits_equipped(check)) if check is not None else set()
+            if after_set != want_set:
+                # 一轮补点后复核
+                for suit in [s for s in after_set if s not in want_set]:
+                    toggle(suit, after_set - {suit})
+                    after_set.discard(suit)
+                for suit in [s for s in want if s not in after_set]:
+                    toggle(suit, after_set | {suit})
+                    after_set.add(suit)
+                check = self._grab_checked(0.35)
+                after_set = set(self._recognizer.read_drone_suits_equipped(check)) if check is not None else set()
+            if after_set != want_set:
+                shot = self._recognizer.save_shot(check, "AutoFarm drone suits mismatch", force=True)
+                self._log("AutoFarm 无人机配置复核不一致（目标 %s / 实际 %s）%s"
+                          % ("、".join(want), "、".join(sorted(after_set)) or "空",
+                             (" ｜ 截图：" + shot) if shot else ""))
+                return False
+            self._log("AutoFarm 无人机配置已切换：%s" % "、".join(want))
+            return True
+        finally:
+            if entered and not self._stop_flag.is_set() and not self._round_invalid:
+                self._back_to_main(quiet=True)
+
+    # ---------- 顶栏钻石 / 雕像条件
+
+    def _read_top_gems(self, frame=None) -> tuple[float | None, str]:
+        if frame is None:
+            frame = self._grab_checked(0.35)
+        if frame is None:
+            return None, ""
+        val, raw = self._recognizer.read_top_gems(frame)
+        if val is None and self._sleep(0.25):
+            retry = self._grab_checked(0.35)
+            if retry is not None:
+                val, raw = self._recognizer.read_top_gems(retry)
+        return val, raw
+
+    def _af_read_statue_conditions(self, log_prefix="AutoFarm") -> tuple[list[dict] | None, str]:
+        """主界面 → Construct → Statues，整块 OCR 6 格条件后回主界面。"""
+        if self._stop_flag.is_set() or self._round_invalid:
+            return None, "已中止"
+        if not self._ensure_main(log_prefix):
+            return None, "不在主界面"
+        entered = False
+        try:
+            self._af_click(CONSTRUCT_MENU_POS)
+            if not self._sleep(0.35):
+                return None, "已中止"
+            self._af_click(CONSTRUCT_ENTRY_POS, press_ms=150)
+            if not self._sleep(0.4):
+                return None, "已中止"
+            self._af_click(CONSTRUCT_STATUES_POS, press_ms=150)
+            if not self._sleep(0.45):
+                return None, "已中止"
+            entered = True
+            conds, err = None, ""
+            last = None
+            for _ in range(3):
+                frame = self._grab_checked(0.35)
+                if frame is None:
+                    continue
+                last = frame
+                conds, err = self._recognizer.read_statue_conditions(frame)
+                if conds is not None:
+                    return conds, ""
+                if not self._sleep(0.3):
+                    return None, "已中止"
+            shot = self._recognizer.save_shot(last, "AutoFarm statue conditions miss", force=True)
+            return None, ("%s%s" % (err or "条件区 OCR 失败",
+                                    (" ｜ 截图：" + shot) if shot else ""))
+        finally:
+            if entered and not self._stop_flag.is_set() and not self._round_invalid:
+                self._back_to_main(quiet=True)
+
+    # ---------- 观星：进入/退出、隐藏满级、定位、跟随、Wish、购买
+
+    def _stargazing_enter(self, tab: str = "stars", log_prefix: str = "AutoFarm") -> bool:
+        if self._stop_flag.is_set() or self._round_invalid:
+            return False
+        if not self._ensure_main(log_prefix):
+            return False
+        self._af_click(STARGAZING_MENU_POS)
+        if not self._sleep(0.35):
+            return False
+        self._af_click(STARGAZING_ENTRY_POS, press_ms=150)
+        if not self._sleep(0.45):
+            return False
+        tab_pt = STARGAZING_TAB_POS.get(tab)
+        if tab_pt is not None:
+            self._af_click(tab_pt, press_ms=140)
+            if not self._sleep(0.35):
+                return False
+        return True
+
+    def _stargazing_exit(self):
+        if not self._stop_flag.is_set() and not self._round_invalid:
+            self._back_to_main(quiet=True)
+
+    def _af_scroll_stars_to_top(self, max_swipes: int = 4):
+        """反向上滑到顶（顶部反滑不动即到顶）。"""
+        prev_fp = None
+        for _ in range(max_swipes):
+            if self._stop_flag.is_set() or self._round_invalid:
+                return
+            if not self._af_swipe(STARGAZING_SCROLL_UP[0], STARGAZING_SCROLL_UP[1],
+                                  duration=0.32, settle=0.45):
+                return
+            frame = self._grab_checked(0.2)
+            if frame is None:
+                continue
+            fp = self._device.fingerprint(frame)
+            if prev_fp is not None and not self._device.frames_differ(prev_fp, fp):
+                return
+            prev_fp = fp
+
+    def _af_read_star_hide_menu(self):
+        """点左上菜单并读复选框（保持菜单展开）；失败返回 None。"""
+        for _ in range(2):
+            self._af_click(STAR_HIDE_MENU_POS)
+            hit, frame = self._poll_frame(
+                lambda f: self._recognizer.read_star_hide_checked(f) is not None, 1.0)
+            if hit and frame is not None:
+                return bool(self._recognizer.read_star_hide_checked(frame)), frame
+        return None
+
+    def _af_close_star_hide_menu(self):
+        self._af_click(STAR_HIDE_MENU_POS)
+        self._sleep(0.25)
+
+    def _af_toggle_star_hide(self, target: bool, menu_open: bool = True) -> bool:
+        """菜单已展开时切换复选框到 target，并复核白像素态。"""
+        if not menu_open:
+            res = self._af_read_star_hide_menu()
+            if res is None:
+                return False
+            if res[0] == target:
+                self._af_close_star_hide_menu()
+                return True
+        for attempt in (1, 2):
+            self._af_click(STAR_HIDE_CHECK_POS)
+            hit, _f = self._poll_frame(
+                lambda f: self._recognizer.read_star_hide_checked(f) is bool(target), 1.1)
+            if hit:
+                return True
+        return False
+
+    def _af_enable_star_hide_from_top(self) -> bool:
+        """列表已在顶部：展开菜单并确保勾选 Hidden Maxed，随后收起菜单。"""
+        res = self._af_read_star_hide_menu()
+        if res is None:
+            return False
+        checked, _frame = res
+        if not checked:
+            if not self._af_toggle_star_hide(True, menu_open=True):
+                self._af_close_star_hide_menu()
+                return False
+        self._af_close_star_hide_menu()
+        return True
+
+    def _stargazing_ensure_hide_maxed(self) -> tuple[bool, object]:
+        """Stars 页确保已开隐藏满级并回顶部；返回 (是否成功, 当前帧)。"""
+        res = self._af_read_star_hide_menu()
+        if res is None:
+            return False, None
+        checked, _frame = res
+        self._af_close_star_hide_menu()
+        if checked:
+            frame = self._grab_checked(0.3)
+            cards = self._recognizer.read_visible_star_cards(frame) if frame is not None else []
+            if cards:
+                return True, frame
+            # 已开但列表空白：关 → 滑顶 → 再开
+            self._log("AutoFarm 观星隐藏满级已开但列表空白，执行「关→滑顶→开」恢复")
+            res2 = self._af_read_star_hide_menu()
+            if res2 is None:
+                return False, frame
+            if not self._af_toggle_star_hide(False, menu_open=True):
+                self._af_close_star_hide_menu()
+                return False
+            self._af_close_star_hide_menu()
+            self._af_scroll_stars_to_top()
+            if not self._af_enable_star_hide_from_top():
+                return False, self._grab_checked(0.25)
+            return True, self._grab_checked(0.3)
+        # 当前未勾选：先把列表滑到顶部，再开开关
+        self._af_scroll_stars_to_top()
+        if not self._af_enable_star_hide_from_top():
+            return False, self._grab_checked(0.25)
+        return True, self._grab_checked(0.3)
+
+    def _stargazing_locate_star_card(self, star_name: str, *,
+                                      max_scrolls: int = 10):
+        """Stars 页滚动定位目标星卡（返回 (card, frame)）。"""
+        want_idx = STAR_INDEX.get(star_name)
+        if want_idx is None:
+            return None, None
+        last = None
+        prev_sig = None
+        blank_streak = 0
+        for _ in range(max_scrolls):
+            if self._stop_flag.is_set() or self._round_invalid:
+                return None, last
+            frame = self._grab_checked(0.3)
+            if frame is None:
+                return None, last
+            last = frame
+            cards = self._recognizer.read_visible_star_cards(frame)
+            for c in cards:
+                if c["name"] == star_name:
+                    if c["fully_visible"]:
+                        return c, frame
+                    self._af_swipe((540, 1250), (540, 900), duration=0.28, settle=0.4)
+                    frame2 = self._grab_checked(0.3)
+                    if frame2 is not None:
+                        for c2 in self._recognizer.read_visible_star_cards(frame2):
+                            if c2["name"] == star_name:
+                                return c2, frame2
+                    return c, frame
+            if not cards:
+                blank_streak += 1
+                if blank_streak <= 2:
+                    # 滑过头空白：反滑恢复
+                    self._af_swipe(STARGAZING_SCROLL_UP[0], STARGAZING_SCROLL_UP[1],
+                                   duration=0.32, settle=0.45)
+                    continue
+                return None, last
+            blank_streak = 0
+            sig = tuple((c["name"], c["y_title"]) for c in cards)
+            if prev_sig == sig:
+                return None, last
+            prev_sig = sig
+            min_vis = min(c["index"] for c in cards)
+            max_vis = max(c["index"] for c in cards)
+            if want_idx < min_vis:
+                self._af_swipe(STARGAZING_SCROLL_UP[0], STARGAZING_SCROLL_UP[1],
+                               duration=0.34, settle=0.45)
+            elif want_idx > max_vis:
+                self._af_swipe(STARGAZING_SCROLL_DOWN[0], STARGAZING_SCROLL_DOWN[1],
+                               duration=0.35, settle=0.5)
+            else:
+                self._af_swipe((540, 1250), (540, 900), duration=0.28, settle=0.4)
+        return None, last
+
+    def _stargazing_follow_located_card(self, card: dict, star_name: str) -> bool:
+        """已定位星卡：先判跟随按钮红/绿，仅红底点一次，绿底不再点。"""
+        state = card.get("follow_state")
+        if state == "green":
+            self._log("AutoFarm %s 已在跟随中（绿底），不再点击跟随" % star_name)
+            return True
+        if state != "red":
+            self._log("AutoFarm %s 跟随按钮状态未知（%s），不点击" % (star_name, state))
+            return False
+        self._af_click(card["follow_pos"], press_ms=150)
+        hit, frame = self._poll_frame(
+            lambda f: any(c["name"] == star_name and c.get("follow_state") == "green"
+                          for c in self._recognizer.read_visible_star_cards(f)), 1.5)
+        if not hit:
+            shot = self._recognizer.save_shot(frame, "AutoFarm follow star fail", force=True)
+            self._log("AutoFarm 点击跟随 %s 后未复核到绿底%s"
+                      % (star_name, (" ｜ 截图：" + shot) if shot else ""))
+            return False
+        self._log("AutoFarm 已跟随 %s" % star_name)
+        return True
+
+    def _stargazing_apply_wish(self, star_name: str, data: dict) -> str | None:
+        """打开 Wish → 按最优列锁定（不点当前绿色激活列）→ 再点 Wish 图标关闭。"""
+        rot, floor, neg = best_wish_rotation(star_name, data)
+        if not rot:
+            self._log("AutoFarm Wish：数据表没有 %s 的轮换楼层，跳过" % star_name)
+            return None
+        frame = self._grab_checked(0.3)
+        if frame is None:
+            return None
+        if not self._recognizer.stargazing_wish_visible(frame):
+            self._log("AutoFarm Wish 入口当前不可见，跳过选列")
+            return None
+        if not self._recognizer.wish_popup_open(frame):
+            self._af_click(STARGAZING_WISH_POS, press_ms=140)
+            hit, frame = self._poll_frame(
+                lambda f: self._recognizer.wish_popup_open(f), 1.3)
+            if not hit:
+                self._af_click(STARGAZING_WISH_POS, press_ms=140)
+                hit, frame = self._poll_frame(
+                    lambda f: self._recognizer.wish_popup_open(f), 1.0)
+            if not hit or frame is None:
+                self._log("AutoFarm Wish 弹窗未打开，跳过选列")
+                return None
+        active = self._recognizer.wish_active_column(frame)
+        locked = active == rot
+        if locked:
+            self._log("AutoFarm Wish 已锁定且当前列=%s（%s 第 %d 层），不点列按钮"
+                      % (active, star_name, floor))
+        else:
+            self._af_click(STARGAZING_WISH_ROTATION_POS[rot], press_ms=150)
+            hit, after = self._poll_frame(
+                lambda f: self._recognizer.wish_active_column(f) == rot, 1.6)
+            if hit:
+                locked = True
+                self._log("AutoFarm Wish 已锁定列 %s（%s 第 %d 层，负面标志 %d 个）"
+                          % (rot, star_name, floor, neg))
+            else:
+                shot = self._recognizer.save_shot(after, "AutoFarm wish lock fail", force=True)
+                self._log("AutoFarm Wish 点列 %s 未复核到绿底%s"
+                          % (rot, (" ｜ 截图：" + shot) if shot else ""))
+        # 只能用 Wish 图标关闭弹窗
+        self._af_click(STARGAZING_WISH_POS, press_ms=140)
+        hit, _after = self._poll_frame(
+            lambda f: not self._recognizer.wish_popup_open(f), 1.2)
+        if not hit:
+            self._af_click(STARGAZING_WISH_POS, press_ms=140)
+            self._sleep(0.35)
+        return rot if locked else None
+
+    def _af_buy_located_star(self, card: dict, star_name: str, max_clicks: int = 50) -> int:
+        """星卡已定位：购买按钮亮红时连续点击，每次点击等级 +1（无二次确认）。"""
+        if card.get("buy_state") == "green":
+            self._log("AutoFarm %s 已满级（Maxed），不点击购买" % star_name)
+            return 0
+        if card.get("buy_state") != "red":
+            self._log("AutoFarm %s 购买按钮非亮红（%s），不点击" % (star_name, card.get("buy_state")))
+            return 0
+        bought = 0
+        buy_pt = card["buy_pos"]
+        for _ in range(max(1, int(max_clicks or 1))):
+            if self._stop_flag.is_set() or self._round_invalid:
+                break
+            self._af_click(buy_pt, press_ms=130)
+            bought += 1
+            if not self._sleep(0.32):
+                break
+            frame = self._grab_checked(0.25)
+            if frame is None:
+                break
+            cur = next((c for c in self._recognizer.read_visible_star_cards(frame)
+                        if c["name"] == star_name), None)
+            if cur is None or cur.get("buy_state") != "red":
+                break
+        self._log("AutoFarm 已升级 %s 共 %d 级（点击即 +1，无二次确认）" % (star_name, bought))
+        return bought
+
+    def _stargazing_buy_star_levels(self, star_name: str, max_clicks: int = 50) -> int:
+        """独立入口：进 Stars 页（含隐藏满级处理）定位并升级后回主界面。"""
+        if not self._stargazing_enter("stars", "AutoFarm"):
+            return 0
+        bought = 0
+        try:
+            ok, _frame = self._stargazing_ensure_hide_maxed()
+            if not ok:
+                return 0
+            card, last = self._stargazing_locate_star_card(star_name)
+            if card is None:
+                shot = self._recognizer.save_shot(last, "AutoFarm star card miss", force=True)
+                self._log("AutoFarm 未定位到星卡 %s%s"
+                          % (star_name, (" ｜ 截图：" + shot) if shot else ""))
+                return 0
+            bought = self._af_buy_located_star(card, star_name, max_clicks)
+            return bought
+        finally:
+            self._stargazing_exit()
+
+    # ---------- 黑洞与 Currencies 数值反查
+
+    def _af_open_currencies(self) -> bool:
+        self._af_click(MINECART_ENTRY_POS)
+        hit, frame = self._poll_frame(
+            lambda f: self._recognizer.currencies_panel_open(f), 1.5)
+        if not hit:
+            self._af_click(MINECART_ENTRY_POS)
+            hit, frame = self._poll_frame(
+                lambda f: self._recognizer.currencies_panel_open(f), 1.2)
+        if not hit:
+            shot = self._recognizer.save_shot(frame, "AutoFarm currencies open fail", force=True)
+            self._log("AutoFarm 顶栏矿车 Currencies 弹窗未打开%s"
+                      % ((" ｜ 截图：" + shot) if shot else ""))
+            return False
+        return True
+
+    def _af_close_currencies(self):
+        self._af_click(MINECART_CLOSE_POS)
+        hit, _f = self._poll_frame(
+            lambda f: not self._recognizer.currencies_panel_open(f), 1.2)
+        if not hit:
+            self._af_click(MINECART_CLOSE_POS)
+            self._poll_frame(lambda f: not self._recognizer.currencies_panel_open(f), 1.0)
+
+    def _af_select_currencies_tab(self, tab_idx: int) -> bool:
+        frame = self._grab_checked(0.25)
+        if frame is not None and self._recognizer.currencies_tab_selected(frame, tab_idx):
+            return True
+        self._af_click((356 + 100 * int(tab_idx), 200), press_ms=140)
+        hit, _f = self._poll_frame(
+            lambda f: self._recognizer.currencies_tab_selected(f, tab_idx), 1.2)
+        return bool(hit)
+
+    def _af_read_currencies_lists(self) -> tuple[list[dict] | None, list[dict] | None, str]:
+        """主界面顶栏矿车 → 页签 1 Veins / 页签 6 Stars 逐行 OCR 数量。"""
+        if self._stop_flag.is_set() or self._round_invalid:
+            return None, None, "已中止"
+        if not self._ensure_main("AutoFarm"):
+            return None, None, "不在主界面"
+        opened = False
+        try:
+            if not self._af_open_currencies():
+                return None, None, "Currencies 弹窗未打开"
+            opened = True
+            if not self._af_select_currencies_tab(0):
+                return None, None, "Currencies 页签 1 切换失败"
+            frame = self._grab_checked(0.3)
+            veins = self._recognizer.read_currencies_rows(frame, 0) if frame is not None else []
+            if not veins or any(x["value"] is None for x in veins):
+                retry = self._grab_checked(0.3)
+                if retry is not None:
+                    veins2 = self._recognizer.read_currencies_rows(retry, 0)
+                    missing = sum(1 for x in veins2 if x["value"] is None)
+                    if not veins or missing < sum(1 for x in veins if x["value"] is None):
+                        veins = veins2
+            if not self._af_select_currencies_tab(5):
+                return None, None, "Currencies 页签 6 切换失败"
+            frame = self._grab_checked(0.3)
+            stars = self._recognizer.read_currencies_rows(frame, 5) if frame is not None else []
+            if not stars or any(x["value"] is None for x in stars):
+                retry = self._grab_checked(0.3)
+                if retry is not None:
+                    stars2 = self._recognizer.read_currencies_rows(retry, 5)
+                    missing = sum(1 for x in stars2 if x["value"] is None)
+                    if not stars or missing < sum(1 for x in stars if x["value"] is None):
+                        stars = stars2
+            return veins, stars, ""
+        finally:
+            if opened and not self._stop_flag.is_set() and not self._round_invalid:
+                self._af_close_currencies()
+                if self._page_state() != "main":
+                    self._back_to_main(quiet=True)
+
+    def _af_read_blackhole_requirements(self):
+        """进 Stargazing → Black Hole 读三槽（读后回主界面）。"""
+        if not self._stargazing_enter("black_hole", "AutoFarm"):
+            return None, "无法进入 Black Hole 页面"
+        last = None
+        try:
+            for _ in range(3):
+                frame = self._grab_checked(0.3)
+                if frame is None:
+                    continue
+                last = frame
+                reqs, err = self._recognizer.read_black_hole_requirements(frame)
+                if reqs is not None:
+                    return reqs, ""
+                if not self._sleep(0.25):
+                    return None, "已中止"
+            shot = self._recognizer.save_shot(last, "AutoFarm blackhole unread", force=True)
+            return None, ("%s%s" % (err or "黑洞槽位 OCR 失败",
+                                    (" ｜ 截图：" + shot) if shot else ""))
+        finally:
+            self._stargazing_exit()
+
+    def _stargazing_feed_black_hole(self) -> str:
+        """三槽达标且 Feed 亮起时点 Feed 一次；二次确认弹窗只截图+OCR 定位，不盲点确认。"""
+        if not self._stargazing_enter("black_hole", "AutoFarm"):
+            return "error"
+        clicked = False
+        try:
+            frame = self._grab_checked(0.3)
+            reqs, err = (self._recognizer.read_black_hole_requirements(frame)
+                         if frame is not None else (None, "截不到图"))
+            if reqs is None:
+                shot = self._recognizer.save_shot(frame, "AutoFarm feed unread", force=True)
+                self._log("AutoFarm 黑洞 Feed 前复核失败：%s%s"
+                          % (err, (" ｜ 截图：" + shot) if shot else ""))
+                return "error"
+            if not all(r["cur"] >= r["need"] for r in reqs):
+                self._log("AutoFarm 黑洞三槽尚有缺口，不点 Feed")
+                return "not_ready"
+            state = self._recognizer.black_hole_feed_state(frame)
+            if state != "ready":
+                shot = self._recognizer.save_shot(frame, "AutoFarm feed state", force=True)
+                self._log("AutoFarm 黑洞三槽已达标，但 Feed 按钮状态=%s（未亮起/未实测），安全跳过不点击%s"
+                          % (state, (" ｜ 截图：" + shot) if shot else ""))
+                return "skipped"
+            self._af_click(STARGAZING_BLACK_HOLE_FEED_POS, press_ms=160)
+            clicked = True
+            if not self._sleep(0.45):
+                return "error"
+            pop = self._grab_checked(0.3)
+            shot = self._recognizer.save_shot(pop, "AutoFarm feed confirm popup", force=True)
+            cand = self._recognizer.black_hole_confirm_candidate(pop) if pop is not None else None
+            self._log("AutoFarm 已点击黑洞 Feed，二次确认弹窗按钮待实机补测：已安全跳过确认，请手动确认%s%s"
+                      % ((" ｜ OCR 候选：%s%s" % (cand["text"], cand["pos"])) if cand else "",
+                         (" ｜ 截图：" + shot) if shot else ""))
+            return "confirm_pending"
+        finally:
+            if not clicked and not self._stop_flag.is_set() and not self._round_invalid:
+                self._stargazing_exit()
