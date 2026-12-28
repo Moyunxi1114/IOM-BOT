@@ -19,7 +19,7 @@ from ...vision import (
     CONSTRUCT_ENTRY_POS, CONSTRUCT_MENU_POS, CONSTRUCT_STATUES_POS,
     DRONE_ENTRY_POS, DRONE_MENU_POS, DRONE_SUITS_TAB_POS,
     FLOOR_BTN_POS, FLOOR_CLOSE_POS, FLOOR_GRID_DY, FLOOR_GRID_X,
-    FLOOR_GRID_Y0, FLOOR_WORLD_POS, MAIN_AUTO_POS,
+    FLOOR_GRID_Y0, FLOOR_WORLD_POS,
     MINECART_CLOSE_POS, MINECART_ENTRY_POS,
     STARGAZING_BLACK_HOLE_FEED_POS, STARGAZING_ENTRY_POS,
     STARGAZING_MENU_POS, STARGAZING_SCROLL_DOWN, STARGAZING_SCROLL_UP,
@@ -226,33 +226,11 @@ class GameActionsMixin:
 
     # ---------- 切层
 
-    def _ensure_auto_floor_off(self) -> bool:
-        frame = self._grab_checked(0.35)
-        if frame is None:
-            return False
-        if not self._recognizer.main_auto_floor_on(frame):
-            return True
-        self._af_click(MAIN_AUTO_POS)
-        self._log("AutoFarm 检测到右侧 Auto 自动推层开启，已点击关闭")
-        hit, after = self._poll_frame(
-            lambda f: not self._recognizer.main_auto_floor_on(f), 1.2)
-        if hit:
-            return True
-        if after is not None:
-            self._af_click(MAIN_AUTO_POS)
-            hit, _ = self._poll_frame(
-                lambda f: not self._recognizer.main_auto_floor_on(f), 1.0)
-            return bool(hit)
-        return False
-
     def _switch_floor(self, target_floor: int) -> bool:
-        """从主界面切到目标楼层（1..132）；切层前先关闭右侧 Auto。"""
+        """从主界面切到目标楼层（1..132）；切换楼层后游戏会自动关闭 Auto。"""
         if self._stop_flag.is_set() or self._round_invalid:
             return False
         if not self._ensure_main("AutoFarm"):
-            return False
-        if not self._ensure_auto_floor_off():
-            self._log("AutoFarm 切楼层中止：无法确认右侧 Auto 自动推层已关闭")
             return False
         world, floor_pt = floor_to_world_and_pos(target_floor)
         self._af_click(FLOOR_BTN_POS)

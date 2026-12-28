@@ -15,7 +15,7 @@ from ...vision import (
     CONTRACT_BUTTON_BOX_REL, CONTRACT_LIST_BOTTOM, CONTRACT_LIST_TOP,
     CONTRACT_MULT_POS, DRONE_SUIT_EQUIPPED_WHITE_MIN,
     FLOOR_GREEN_MIN, FLOOR_WORLD_BOX,
-    MAIN_AUTO_BOX, MAIN_AUTO_GREEN_MIN, MINECART_ROW_H, MINECART_ROW_Y0,
+    MINECART_ROW_H, MINECART_ROW_Y0,
     MINECART_STAR_ROW_START, MINECART_STAR_VAL_X,
     MINECART_VEIN_ROW_START, MINECART_VEIN_VAL_X,
     STATS_EXPORT_BOX, STATS_EXPORT_COLOR_MIN, STATUE_COND_BOX,
@@ -101,10 +101,6 @@ class FarmRecognizer(RecognizerBase):
         if red >= STATS_EXPORT_COLOR_MIN:
             return "red"
         return "none"
-
-    def main_auto_floor_on(self, frame) -> bool:
-        green, _r, _d = self._ratios(frame, MAIN_AUTO_BOX)
-        return green >= MAIN_AUTO_GREEN_MIN
 
     def floor_popup_world(self, frame) -> int | None:
         for world, box in FLOOR_WORLD_BOX.items():
