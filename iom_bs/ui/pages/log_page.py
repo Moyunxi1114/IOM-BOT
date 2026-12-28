@@ -260,7 +260,6 @@ class LogPage(QWidget):
         self._view.setReadOnly(True)
         self._view.setUndoRedoEnabled(False)
         self._view.setAcceptRichText(False)
-        self._view.document().setMaximumBlockCount(MAX_LOG_LINES + 50)
         self._view.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
         self._view.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self._view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -455,6 +454,8 @@ class LogPage(QWidget):
             bar.setValue(bar.maximum())
 
     def _rebuild_view(self):
+        limit = HISTORY_MAX_LINES if self._mode == "history" else MAX_LOG_LINES
+        self._view.document().setMaximumBlockCount(limit + 50)
         self._view.setUpdatesEnabled(False)
         try:
             self._view.clear()
@@ -462,13 +463,13 @@ class LogPage(QWidget):
             cursor = self._view.textCursor()
             cursor.beginEditBlock()
             if self._mode == "current":
-                shown = self.model.filtered()
+                shown = self.model.filtered()[-limit:]
                 total = len(self.model._records)
                 for entry in shown:
                     self._insert_entry(entry, cursor)
                 self._set_count(len(shown), total)
             else:
-                shown = [e for e in self._history_entries if self.model.matches(e)]
+                shown = [e for e in self._history_entries if self.model.matches(e)][-limit:]
                 for entry in shown:
                     self._insert_entry(entry, cursor)
                 self._set_count(len(shown), len(self._history_entries))
@@ -555,22 +556,31 @@ class LogPage(QWidget):
 
     def _load_history(self):
         self._history.reset()
+        files = self._history.list_files()
         entries: list[LogEntry] = []
-        for path in self._history_sources():
-            for raw in self._history_tail_entries(path):
-                entries.append(raw)
+        if self._history_value == "__all__":
+            show_sep = len(files) > 1
+            loaded: list[tuple[str, list[LogEntry]]] = []
+            count = 0
+            for idx, path in enumerate(files):          # 最新 → 最旧，凑够 3000 行就停
+                chunk = self._history.refresh(path)
+                loaded.append((path, chunk))
+                count += len(chunk)
+                if count >= HISTORY_MAX_LINES:
+                    for skipped in files[idx + 1:]:
+                        self._history.mark_read_to_end(skipped)
+                    break
+            for path, chunk in reversed(loaded):        # 旧 → 新，合并后时间顺序自然
+                if show_sep:
+                    entries.append(LogEntry(stamp="", text="", item="", tag="back",
+                                            category="normal",
+                                            line="──── %s ────" % os.path.basename(path),
+                                            kind="detail"))
+                entries.extend(chunk)
+        elif self._history_value in files:
+            entries.extend(self._history.refresh(self._history_value))
         self._history_entries = entries[-HISTORY_MAX_LINES:]
         self._rebuild_view()
-
-    def _history_tail_entries(self, path: str) -> list[LogEntry]:
-        """首次读取走 HistoryLog.refresh（只读尾部 HISTORY_TAIL_BYTES 内的完整行）。"""
-        out: list[LogEntry] = []
-        if len(self._history_sources()) > 1:
-            out.append(LogEntry(stamp="", text="", item="", tag="back", category="normal",
-                                line="──── %s ────" % os.path.basename(path),
-                                kind="detail"))
-        out.extend(self._history.refresh(path))
-        return out
 
     def _history_poll_tick(self):
         if self._mode != "history" or not self.isVisible() or self._history_cleared:

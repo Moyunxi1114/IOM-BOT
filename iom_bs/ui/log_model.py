@@ -165,6 +165,13 @@ class HistoryLog:
     def reset(self):
         self._offsets.clear()
 
+    def mark_read_to_end(self, path: str):
+        """把文件标记为已读到末尾，供轮询跳过本次未读取的旧日志。"""
+        try:
+            self._offsets[path] = os.path.getsize(path)
+        except OSError:
+            pass
+
     def refresh(self, path: str) -> list[LogEntry]:
         """读出自上次以来新增的完整行（末尾未写完的行留待下次）。"""
         try:

@@ -18,6 +18,7 @@ import re
 import threading
 import time
 from collections import deque
+from datetime import date, datetime, timedelta
 
 from .config import ITEM_NAMES
 from .contracts import LogEntry
@@ -162,6 +163,33 @@ def item_from_text(text):
 
 # ---------------------------------------------------------------- 日志总线
 
+# 历史日志保留天数（含今天共 7 个自然日）
+LOG_KEEP_DAYS = 7
+_LOG_FILE_RE = re.compile(r"run-(\d{8})\.log")
+
+
+def cleanup_old_logs(log_dir: str, keep_days: int = LOG_KEEP_DAYS, now: float | None = None):
+    """只删除超过保留天数的 run-YYYYMMDD.log；不碰其他日志/素材，失败忽略。"""
+    try:
+        today = date.fromtimestamp(time.time() if now is None else now)
+        cutoff = today - timedelta(days=max(1, keep_days) - 1)
+        names = os.listdir(log_dir)
+    except OSError:
+        return
+    for name in names:
+        m = _LOG_FILE_RE.fullmatch(name)
+        if m is None:
+            continue
+        try:
+            day = datetime.strptime(m.group(1), "%Y%m%d").date()
+        except ValueError:
+            continue
+        if day < cutoff:
+            try:
+                os.remove(os.path.join(log_dir, name))
+            except OSError:
+                pass
+
 
 class LogBus:
     """线程安全日志总线：引擎线程 publish，界面线程 drain。
@@ -180,6 +208,7 @@ class LogBus:
             os.makedirs(self.log_dir, exist_ok=True)
         except OSError:
             pass
+        cleanup_old_logs(self.log_dir)
         self._roll_log_file(first=True)
 
     def close(self):
@@ -205,6 +234,8 @@ class LogBus:
             pass
         self._log_fp = None
         switched = bool(old_name) and os.path.basename(want) != old_name
+        if switched:
+            cleanup_old_logs(self.log_dir)
         try:
             fresh = not os.path.exists(want)
             self._log_fp = open(want, "a", encoding="utf-8")
