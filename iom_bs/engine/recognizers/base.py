@@ -42,12 +42,10 @@ ESSENCE_COUNT_SUFFIX = {
 }
 ESSENCE_ICON_MARGIN = 0.15
 ESSENCE_ICON_MIN_SCORE = 0.80
-ESSENCE_ICON_ORDER = ("Soft", "Dense", "Jagged", "Necrotic", "Chromatic")
 ESSENCE_ICON_REGION = (88, 188, 110, 100)
 ESSENCE_NUMBER_Y = (34, 56)             # 格内数字条 y 偏移（高 22）
 ESSENCE_OCR_SCALES = (2, 3, 4)          # 单行识别放大倍率（投票）
 ESSENCE_PAD = 8                         # 数字条四周补黑边
-ESSENCE_SATCHEL_CELLS = tuple((128 + 120 * i, 1334, 104, 64) for i in range(5))
 LOOTBUG_BAG_CONFIRM_TIMEOUT = 3.0
 LOOTBUG_BAG_MAX_CANDIDATES = 3
 LOOTBUG_BAG_MIN_SCORE = 0.75

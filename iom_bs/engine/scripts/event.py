@@ -7,18 +7,12 @@ import math
 import os
 import time
 
-from ...config import EVENT_ITEM, LOGS_DIR
+from ...config import EVENT_ITEM, EVENT_MODES, LOGS_DIR
 from ...vision import EVENT_ENTRY_POS, find_event_points, load_event_templates, prepare_templates
 
 
-# Event 运行模式：resource_gift 与原来一致；gift_only 只捡 gift；
+# Event 运行模式与 config.EVENT_MODES 同名：gift 只捡 gift；
 # snowflake_resource_gift 先占位，等雪花模板补上后再开放
-EVENT_MODES = ("snowflake_resource_gift", "resource_gift", "gift_only")
-EVENT_MODE_LABELS = {
-    "snowflake_resource_gift": "雪花 + 资源 + gift",
-    "resource_gift": "资源 + gift",
-    "gift_only": "gift",
-}
 # gift 模式未拾取到 gift 时在同一执行间隔内的复查间隔
 EVENT_GIFT_CHECK_INTERVAL = 300.0
 # gift 模式拾取成功后沉寂时长默认值（分钟）；Event 设置里可改 items.Event.gift_rest_minutes
@@ -281,7 +275,7 @@ class EventScriptMixin:
         if not tpls:
             tpls = prepare_templates(load_event_templates())
             self._prepared_event_templates = tpls
-        gift_only = event_mode(item) == "gift_only"
+        gift_only = event_mode(item) == "gift"
         if gift_only:
             tpls = {k: v for k, v in tpls.items() if k.lower() == "gift"}
         if not tpls:

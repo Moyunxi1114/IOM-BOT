@@ -85,13 +85,14 @@ BOMB_CELLS = [
 ]
 BOMB_NAMES = [name for name, _ in BOMB_CELLS]
 
-# Event 拾取模式（当前命名）：gift 等价旧版 gift_only；雪花模式为占位
-EVENT_MODES = ("snowflake_resource_gift", "resource_gift", "gift")
-EVENT_MODE_LABELS = {
-    "snowflake_resource_gift": "雪花 + 资源 + gift（占位）",
-    "resource_gift": "资源 + gift",
-    "gift": "gift",
-}
+# Event 拾取模式（配置/界面/引擎同一命名）：gift 只捡 gift；雪花模式为占位
+EVENT_MODE_SPECS = (
+    ("snowflake_resource_gift", "雪花 + 资源 + gift（占位）"),
+    ("resource_gift", "资源 + gift"),
+    ("gift", "gift"),
+)
+EVENT_MODES = tuple(mode for mode, _ in EVENT_MODE_SPECS)
+EVENT_MODE_LABELS = dict(EVENT_MODE_SPECS)
 GIFT_QUIET_DEFAULT_MINUTES = 90
 GIFT_QUIET_MAX_MINUTES = 1440
 

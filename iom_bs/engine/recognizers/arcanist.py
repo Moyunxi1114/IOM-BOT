@@ -7,8 +7,14 @@ import re
 
 import cv2
 
-from ...vision import crop_region, template_at_scale
-from .base import RecognizerBase, ESSENCE_BATTLE_REGION, ESSENCE_BATTLE_SCALES, ESSENCE_COUNT_SUFFIX, ESSENCE_ICON_MARGIN, ESSENCE_ICON_MIN_SCORE, ESSENCE_ICON_ORDER, ESSENCE_ICON_REGION, ESSENCE_NUMBER_Y, ESSENCE_OCR_SCALES, ESSENCE_PAD, ESSENCE_SATCHEL_CELLS
+from ...vision import (
+    ESSENCE_NAMES, ESSENCE_SATCHEL_CELLS, crop_region, template_at_scale,
+)
+from .base import (
+    RecognizerBase, ESSENCE_BATTLE_REGION, ESSENCE_BATTLE_SCALES,
+    ESSENCE_COUNT_SUFFIX, ESSENCE_ICON_MARGIN, ESSENCE_ICON_MIN_SCORE,
+    ESSENCE_ICON_REGION, ESSENCE_NUMBER_Y, ESSENCE_OCR_SCALES, ESSENCE_PAD,
+)
 
 
 class ArcanistRecognizer(RecognizerBase):
@@ -93,7 +99,7 @@ class ArcanistRecognizer(RecognizerBase):
         if crop is None:
             return None, "", 0.0, 0.0
         scores = []
-        for idx, key in enumerate(ESSENCE_ICON_ORDER):
+        for idx, key in enumerate(ESSENCE_NAMES):
             tpl = self._essence_icons.get(key)
             if tpl is None:
                 continue

@@ -16,7 +16,8 @@ import cv2
 import numpy as np
 
 from .config import (
-    ARCANIST_ITEM, CODES_ITEM, ITEM_NAMES, TEMPLATE_DIR,
+    ARCANIST_ITEM, BOMB_CELLS as CONFIG_BOMB_CELLS, CODES_ITEM, EVENT_MODES,
+    ITEM_NAMES, TEMPLATE_DIR,
 )
 
 # 数字/计数/活动 UI 常量
@@ -25,10 +26,6 @@ NO_TEMPLATE_ITEMS = {"Card", "Store", "Lootbug", "Founder&Lootfrog", "Bomb",
 SUPPORTED_EXT = (".png", ".jpg", ".jpeg", ".bmp")
 
 # ---------------------------------------------------------------- 固定几何（v1 config.items 同形）
-
-BOMB_CELLS = [[163, 1330], [273, 1330], [383, 1330], [493, 1330], [603, 1330],
-              [713, 1330], [163, 1450], [273, 1450], [383, 1450], [493, 1450],
-              [603, 1450], [713, 1450], [823, 1450]]
 
 
 def _fixed_geometry():
@@ -72,7 +69,8 @@ def _fixed_geometry():
         "Bomb": {
             "action": "bomb_grid", "panel_toggle": [945, 1605],
             "panel_template": "FireAll", "panel_threshold": 0.8,
-            "fire_all": [762, 1690], "cells": [list(c) for c in BOMB_CELLS],
+            "fire_all": [762, 1690],
+            "cells": [[x, y] for _, (x, y) in CONFIG_BOMB_CELLS],
             "close_after": True,
             "queue": [], "cooldown": 0.0,
         },
@@ -145,14 +143,6 @@ def _fixed_geometry():
     }
 
 
-# 配置 pick_mode -> 引擎内部沿用的 v1 模式名
-_PICK_MODE_TO_ENGINE = {
-    "resource_gift": "resource_gift",
-    "gift": "gift_only",
-    "snowflake_resource_gift": "snowflake_resource_gift",
-}
-
-
 def build_geometry(cfg):
     """固定坐标/阈值（代码常量）+ config 可调项，合成运行期几何（v1 items 同形）。
 
@@ -181,7 +171,7 @@ def build_geometry(cfg):
     items["Obelisk"]["fixed_cooldown_seconds"] = float(obelisk.get("cooldown_seconds", 35))
     event = scripts.get("Event") or {}
     pick = str(event.get("pick_mode") or "resource_gift")
-    items["Event"]["mode"] = _PICK_MODE_TO_ENGINE.get(pick, "resource_gift")
+    items["Event"]["mode"] = pick if pick in EVENT_MODES else "resource_gift"
     items["Event"]["gift_rest_minutes"] = int(event.get("gift_quiet_minutes", 90))
     codes = scripts.get(CODES_ITEM) or {}
     items[CODES_ITEM]["interval_hours"] = int(
@@ -724,10 +714,29 @@ ARCANIST_SATCHEL_POS = (950, 1695)
 ARCANIST_ESSENCE_TAB_POS = (168, 1680)
 ARCANIST_LEFT_POS = (820, 287)
 ARCANIST_RIGHT_POS = (920, 290)
+# 游戏内 Essence 轮播顺序（从左到右），识别/切换方向依赖此顺序，不能按文件名排序
 ESSENCE_NAMES = ("Soft", "Dense", "Jagged", "Necrotic", "Chromatic")
+ESSENCE_SATCHEL_CELLS = tuple((128 + 120 * i, 1334, 104, 64) for i in range(5))
 ESSENCE_BATTLE_WAIT_RATIO = 0.30      # 剩余血量低于该比例才等战斗结束
 ESSENCE_BATTLE_WAIT_TIMEOUT = 120.0   # 等待战斗结束上限（秒）
 ESSENCE_BATTLE_POLL = 0.4             # 等待时截帧轮询间隔（秒）
+
+
+def essence_spec_issues(icons=None):
+    """检查 Essence 名单、Satchel 格位与图标模板是否一致，返回问题列表。"""
+    icons = load_essence_icons() if icons is None else (icons or {})
+    issues = []
+    if len(ESSENCE_SATCHEL_CELLS) != len(ESSENCE_NAMES):
+        issues.append("Essence 名单 %d 种但 Satchel 格位 %d 个"
+                      % (len(ESSENCE_NAMES), len(ESSENCE_SATCHEL_CELLS)))
+    missing = [name for name in ESSENCE_NAMES if name not in icons]
+    if missing:
+        issues.append("缺少 Essence 图标模板：%s（templates\\essence）"
+                      % "、".join(missing))
+    extra = sorted(name for name in icons if name not in ESSENCE_NAMES)
+    if extra:
+        issues.append("templates\\essence 有未登记图标模板：%s" % "、".join(extra))
+    return issues
 
 # Codes 脚本（Options → Codes 兑换面板）固定坐标与阈值（基准 1080×1920，见 UI 元素表 20-其他菜单页.md）
 CODES_MENU_POS = (539, 1816)

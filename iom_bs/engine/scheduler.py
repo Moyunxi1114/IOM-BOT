@@ -28,7 +28,7 @@ from ..device import DEFAULT_EMULATOR, Device
 from ..logbus import item_from_text
 from ..vision import (
     EVENT_EXIT_POS, NO_TEMPLATE_ITEMS, OB_EXIT_POS, OB_RETURN_POS, Viewport,
-    build_geometry, load_digit_templates, load_essence_icons,
+    build_geometry, essence_spec_issues, load_digit_templates, load_essence_icons,
     load_event_templates, load_templates, match_one, prepare_templates,
 )
 from .recognizers import Recognizer
@@ -1074,7 +1074,7 @@ class Engine(
 
             if EVENT_ITEM in enabled:
                 event_item = self._item_cfg(EVENT_ITEM)
-                if event_mode(event_item) == "gift_only":
+                if event_mode(event_item) == "gift":
                     # 拾取成功后按设置的沉寂时间休息；未拾取则本次间隔内每 5 分钟复查
                     now = time.monotonic()
                     if now < self._gift_ready_at or now < gift_next_at:
@@ -1200,6 +1200,9 @@ class Engine(
         if not essence_icons:
             self._log("templates\\essence 里没有 Essence 图标模板，"
                       "Arcanist 无法判定当前采集种类")
+        else:
+            for issue in essence_spec_issues(essence_icons):
+                self._log("Essence 配置检查：%s" % issue)
         # 运行期配置一次下发；apply_config 只改配置副本，不重读模板、不重调这里
         self._recognizer.configure(card_shot=card_shot, shot_dir=shot_dir,
                                    keep_days=keep_days, templates=templates,
