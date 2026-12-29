@@ -315,20 +315,24 @@ class GameActionsMixin:
                     1.2)
                 return bool(hit)
 
+            def grab_or_frame(wait, fallback):
+                grabbed = self._grab_checked(wait)
+                return fallback if grabbed is None else grabbed
+
             # 先卸多余
             for suit in [s for s in current if s not in want_set]:
                 expect = set(self._recognizer.read_drone_suits_equipped(
-                    self._grab_checked(0.2) or frame))
+                    grab_or_frame(0.2, frame)))
                 expect.discard(suit)
                 if not toggle(suit, expect):
-                    frame = self._grab_checked(0.25) or frame
+                    frame = grab_or_frame(0.25, frame)
             # 再装缺少
             for suit in [s for s in want if s not in cur_set]:
                 expect = set(self._recognizer.read_drone_suits_equipped(
-                    self._grab_checked(0.2) or frame))
+                    grab_or_frame(0.2, frame)))
                 expect.add(suit)
                 if not toggle(suit, expect):
-                    frame = self._grab_checked(0.25) or frame
+                    frame = grab_or_frame(0.25, frame)
             check = self._grab_checked(0.35)
             after_set = set(self._recognizer.read_drone_suits_equipped(check)) if check is not None else set()
             if after_set != want_set:
@@ -583,9 +587,10 @@ class GameActionsMixin:
             self._log("AutoFarm %s 跟随按钮状态未知（%s），不点击" % (star_name, state))
             return False
         self._af_click(card["follow_pos"], press_ms=150)
+        # 跟随成功横幅会遮挡星名，直接按已定位星卡的标题 y 复核按钮是否变绿
+        y_title = int(card["y_title"])
         hit, frame = self._poll_frame(
-            lambda f: any(c["name"] == star_name and c.get("follow_state") == "green"
-                          for c in self._recognizer.read_visible_star_cards(f)), 1.5)
+            lambda f: self._recognizer.star_follow_state(f, y_title) == "green", 1.5)
         if not hit:
             shot = self._recognizer.save_shot(frame, "AutoFarm follow star fail", force=True)
             self._log("AutoFarm 点击跟随 %s 后未复核到绿底%s"
