@@ -185,6 +185,8 @@ class Engine(
         self._round_hits_base = 0
         self._round_gift_base = 0
         self._gap_notes = {}
+        # 本空档内 Obelisk 成功完成次数（_run_gap_cycle 入口清零，供空档小结）
+        self._obelisk_gap_done = 0
         engine_cfg = config.get("engine") or {}
         self._state = RunState(shot_dir=CARD_SHOT_DIR,
                                adb_serial=str(engine_cfg.get("adb_serial") or ""))
@@ -1005,6 +1007,7 @@ class Engine(
         """执行间隔调度：其他间隔脚本优先，Event 持续填补空档。"""
         start_names = self._enabled_gap_names()
         self._gap_notes = {}
+        self._obelisk_gap_done = 0
         self._state_update(phase=("gap_scripts" if start_names else "gap_wait"))
         self._set_current(None, None)
         if start_names and announce:
@@ -1161,6 +1164,9 @@ class Engine(
 
         gap_note = ""
         if not self._stop_flag.is_set() and not self._round_invalid:
+            if self._obelisk_gap_done:
+                self._gap_notes["Obelisk"] = ("Obelisk 完成 %d 次"
+                                              % self._obelisk_gap_done)
             used = max(0.0, float(seconds) - self._gap_remaining(deadline, pause_base))
             gap_note = gap_summary_text(
                 self._gap_notes, EVENT_ITEM in start_names or event_ran,

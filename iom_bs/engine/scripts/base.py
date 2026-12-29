@@ -22,6 +22,9 @@ class SequenceScriptMixin:
         cost = time.monotonic() - t0
         if ok:
             self._record_hits(name, 1)
+            if name == "Obelisk":
+                # 本空档内「Obelisk 本轮完成」次数（含领奖提前结束），供空档小结
+                self._obelisk_gap_done += 1
             if self._early_claimed:
                 self._log("%s 本轮完成：已领取胜利奖励，后续步骤跳过（用时 %.1f 秒）"
                           % (name, cost))
