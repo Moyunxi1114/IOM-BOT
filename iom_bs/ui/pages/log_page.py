@@ -371,19 +371,31 @@ class LogPage(QWidget):
     def _toggle_mode(self):
         self.set_mode("history" if self._mode == "current" else "current")
 
-    def _toggle_compact(self):
-        self._compact = not self._compact
+    def set_compact(self, compact: bool):
+        """程序化设置精简/详细视图（AI 控制通道与按钮共用）。"""
+        self._compact = bool(compact)
         self.model.set_compact(self._compact)
         self._apply_compact_ui()
         self._rebuild_view()
+
+    def _toggle_compact(self):
+        self.set_compact(not self._compact)
 
     def _on_search_changed(self, text: str):
         self.model.set_search(text)
         self._rebuild_view()
 
-    def _on_clear_current(self):
-        self.model.clear_view()
+    def clear_view(self):
+        """清空当前显示的日志视图（不删磁盘文件、不弹确认框）。"""
+        if self._mode == "current":
+            self.model.clear_view()
+        else:
+            self._history_cleared = True
+            self._history_entries = []
         self._rebuild_view()
+
+    def _on_clear_current(self):
+        self.clear_view()
 
     def _on_clear_history(self):
         answer = QMessageBox.question(
@@ -393,9 +405,7 @@ class LogPage(QWidget):
             QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
-        self._history_cleared = True
-        self._history_entries = []
-        self._rebuild_view()
+        self.clear_view()
 
     # ------------------------------------------------------------ 着色渲染
 

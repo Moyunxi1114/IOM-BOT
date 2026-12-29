@@ -281,6 +281,12 @@ class ScriptsPage(QWidget):
     def _emit_changed(self):
         self.config_changed.emit()
 
+    def sync_from_config(self):
+        """配置被 AI 控制通道改动后重建行、计数与间隔按钮（不触发保存）。"""
+        self._rebuild_rows()
+        self._refresh_counts()
+        self._refresh_interval_btn()
+
     # ------------------------------------------------------------ 交互
 
     def set_item_enabled(self, name: str, enabled: bool):

@@ -26,6 +26,7 @@ from ..contracts import (
 )
 from ..device import DEFAULT_EMULATOR, Device
 from ..logbus import item_from_text
+from ..param_schema import param_schema_issues
 from ..script_registry import (
     GAP_ONCE_ITEMS, NO_TEMPLATE_ITEMS, script_spec_issues,
 )
@@ -1185,6 +1186,8 @@ class Engine(
         self._log("识别引擎已启动（ADB 模式）")
         for issue in script_spec_issues():
             self._log("脚本注册表检查：%s" % issue)
+        for issue in param_schema_issues():
+            self._log("参数 schema 检查：%s" % issue)
         self._restore_gift_rest()
         self._restore_codes_gate()
         self._restore_game_json_gate()

@@ -2,7 +2,7 @@
 
 Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStacks 模拟器）。截屏、点击、滑动全部走 `adb`，不占用电脑键鼠，模拟器最小化或放后台也能跑。
 
-- 当前版本：**v1.04**（IOM-BOT，独立工程 `F:\IOM-BS-BOT`；旧版助手 v1.31 不互通）。
+- 当前版本：**v1.05**（IOM-BOT，独立工程 `F:\IOM-BS-BOT`；旧版助手 v1.31 不互通）。
 - 技术栈：Python 3.14 + PySide6（浅樱粉侧栏）+ OpenCV 模板匹配 + RapidOCRLite + curl_cffi（Codes 抓取 Wiki）+ QSystemTrayIcon；PyInstaller 目录版（`--onedir`）打包为 `IOM-BOT.exe`。
 
 ![方案 B · 运行日志页](docs/preview.png)
@@ -43,7 +43,7 @@ F:\IOM-BS-BOT\
   IOM-BOT.exe、_internal\        打包产物（不入库，PyInstaller 生成）
   LICENSE、README.md、使用说明.md、AGENTS.md（本地 AI 任务说明书，不入库）
   config.json                    运行期生成（不入库，缺失时按默认值自动生成）
-  iom_bs\                        源码包（__main__、config、script_registry、contracts、game_json、best_floor、statues、stargazing、logbus、device、vision、ocr、card_text、card_combine、codes、app）
+  iom_bs\                        源码包（__main__、control、param_schema、config、script_registry、contracts、game_json、best_floor、statues、stargazing、logbus、device、vision、ocr、card_text、card_combine、codes、app）
     assets\                      app.ico（窗口/托盘图标）、chevron_down.svg（下拉框箭头）、card_catalog.json（卡牌目录）
     engine\                      scheduler（Engine 调度线程）、state、recovery、recognizers\、scripts\、tools\（小工具流程）
     ui\                          theme、main_window、tray、log_model、pages\、widgets\
@@ -71,6 +71,7 @@ F:\IOM-BS-BOT\
 
 ## 版本历史
 
+- **v1.05**（2026-12-29）：AI 控制通道（`--ctl`）扩展为全软件语义控制面：新增 `start / stop / quit / show / hide / page / config dump`，脚本 `scripts enable / set / order / clear-records`，执行间隔 `interval`，工具 `tools set`，设置 `settings set`（含开机自启动），日志视图 `log mode / compact / clear`；`pause / resume / status` 保留并改回统一 JSON（`status` 含运行快照字段）；客户端按 argv JSON 传输（带空格的路径/炸弹名不拆散），回包 JSON 写 stdout 与 `logs\ctl-result.txt`，退出码 0/1/2/3；写操作在运行日志记一行「AI 控制：…」。新增 `iom_bs\control.py`（命令解析分发，纯逻辑）与 `iom_bs\param_schema.py`（脚本参数/工具/设置范围与枚举唯一来源，参数窗与控制通道共用，启动检查 `param_schema_issues()`）；新增接入标准：AI 控制通道是界面操作全量镜像，新增脚本或界面按钮/开关/输入项/页面必须同步接入 `--ctl` 并更新技术说明 §6 命令对照表；界面外观不变，重出带 v1.05 徽章的四页截图与 `preview.png`。
 - **v1.04**（2026-12-28）：新增第 11 个脚本 AutoFarm（挂机首位、默认关闭，雕像 / 观星 / 黑洞三模式）：新增 `data\` 三张静态表与纯逻辑 `game_json / best_floor / statues / stargazing`、AutoFarm 识别器与动作流程、统一卡片式 `CardDialog` 参数窗（共 7 个脚本参数窗，新增 AutoFarm 运行模式与当前记录/清除记录）；雕像达标只通知并等待手动 Gild、星卡点击升级等级 +1 无二次确认、黑洞三槽用 Currencies 持有量数值反查且 Feed 二次确认暂只记录候选、Contract 点击即 1x 购买且轮询刷新、切层后游戏自动关闭主界面 Auto（脚本不额外检查/点击）；重出带 v1.04 徽章的四页截图与 `preview.png`；消费型流程（星卡购买、Contract 单次购买、黑洞 Feed 确认弹窗、Game JSON 真实导出、切层/切套装导航顺序）尚未实机验证。
 - **v1.03**（2026-12-27）：新增「工具」页（侧栏在脚本配置与设置之间）与第一个小工具「relics刷新」：卡片只有和脚本同款的启用开关 + `Your Average ≥ 1/[分母]` 设置（默认 15000，1–999999，改完即时保存同步引擎），`config.json` 新增 `tools.relics_refresh`（`enabled` / `average_denominator`，旧配置自动补默认）；开关打开后在挂机空档空闲时运行（无启用间隔脚本 / Event gift 沉寂 / 未启用 Event 的空闲；有间隔脚本到期、空档剩余不足 30 秒、暂停或停止时让出），流程为固定坐标零额外等待点击：菜单→Relics→Summary 读 Your Average（OCR）→未达标留在 Relics 页直接 Reroll→200 钻按钮点两次→Open All→轮询 Open All 按钮变暗判开箱结束→再读，直到 `1/N` 的 N ≤ 分母；达标或出错（OCR 连续 3 次读不出 / 开箱超时 120 秒）会强制截图留档并自动关闭开关写回配置；重出四页截图（版本徽章 v1.03，含工具页）。同日内部收敛与脚本元数据注册表：Event 模式/炸弹坐标/Essence 名单单一来源，10 个脚本的分支、说明、徽章、参数窗、模板要求、截图排除前缀与默认配置统一由 `iom_bs\script_registry.py` 派生（无界面与行为变化）。同日同版本重打包：Drone 燃料时间改为纯 RapidOCR（删除 `templates\digits`）；Lootbug 计数改为 RapidOCR 主用、`LootbugCounterDigits` 0~9 字模兜底（回退与不一致记日志）。
 - **v1.02**（2026-12-26）：新增界面暂停超时提醒与自动继续：界面手动暂停满 10 分钟托盘气泡提醒 1 次，满 20 分钟再提醒「10 秒后自动继续」并在 10 秒后自动继续（期间点继续/停止即取消）；`config.json` 新增 `pause_remind_minutes` / `pause_resume_minutes`（默认 10/10，0 = 关闭对应行为，上限 1440，改完重启生效）；`--ctl pause` 记为 AI 控制暂停（`source="ctl"`），不参与提醒/自动继续；托盘气泡点击可唤出主窗口。同步文档、Obsidian 副本并重出三页截图（版本徽章 v1.02）。2026-12-27 新增 Card 10/10 自动合成：Card 清理完本次提示框后自动进 Cards 页定位并合成本次出现的 10/10 卡牌，等自然动画结束后点屏继续并复核成品；不改脚本界面、不加配置开关。

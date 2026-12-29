@@ -9,14 +9,17 @@ from PySide6.QtWidgets import (
     QLabel, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from ...config import BOMB_NAMES, EVENT_MODE_LABELS, EVENT_MODES
+from ...config import BOMB_NAMES, EVENT_MODE_LABELS
+from ...param_schema import (
+    BOMB_QUEUE_MAX, INTERVAL_MAX_MINUTES, INTERVAL_MAX_SECONDS,
+    INTERVAL_MIN_SECONDS, PARAM_SPECS,
+)
 from ...script_registry import SCRIPT_BADGE_COLORS
 from ..theme import THEME
 from . import Card
 
 # ⚙ 参数窗归属由 script_registry.ScriptSpec.has_param_dialog 派生（Store 的 min_fill 只在 config.json 里改）
-BOMB_QUEUE_MAX = 30
-INTERVAL_MIN_SECONDS = 5
+# 字段范围 / 枚举统一从 param_schema.PARAM_SPECS 读取，控制通道共用同一份
 PINK_BADGE = ("#FFE4EE", "#D8467E")
 
 AUTOFARM_MODE_LABELS = (
@@ -212,12 +215,12 @@ class IntervalDialog(CardDialog):
         card = self.add_card("等待时长", "一轮挂机脚本跑完后等待这段时间再进入下一轮；"
                             "间隔脚本就在这段时间里调度。")
         self._min = QSpinBox(self)
-        self._min.setRange(0, 720)
+        self._min.setRange(0, INTERVAL_MAX_MINUTES)
         self._min.setSuffix(" 分")
         self._min.setFixedWidth(96)
         self._min.setValue(int(minutes))
         self._sec = QSpinBox(self)
-        self._sec.setRange(0, 59)
+        self._sec.setRange(0, INTERVAL_MAX_SECONDS)
         self._sec.setSuffix(" 秒")
         self._sec.setFixedWidth(96)
         self._sec.setValue(int(seconds))
@@ -499,7 +502,8 @@ class ScriptParamDialog(CardDialog):
 
     def _build_lootbug(self):
         card = self.add_card("漂移判定")
-        spin = self._make_spin("drift_threshold", 20, 600, "", 5)
+        spec = PARAM_SPECS["Lootbug"]["drift_threshold"]
+        spin = self._make_spin("drift_threshold", spec.lo, spec.hi, "", spec.step)
         self.add_field_row(card, "漂移阈值（计数）", spin)
 
     def _build_bomb(self):
@@ -532,10 +536,14 @@ class ScriptParamDialog(CardDialog):
 
     def _build_obelisk(self):
         card = self.add_card("时间参数")
-        hold = self._make_spin("hold_seconds", 5, 180, " 秒")
+        specs = PARAM_SPECS["Obelisk"]
+        hold_spec = specs["hold_seconds"]
+        hold = self._make_spin("hold_seconds", hold_spec.lo, hold_spec.hi, " 秒")
         self.add_field_row(card, "长按时长（秒）", hold)
         self.add_divider(card)
-        cool = self._make_spin("cooldown_seconds", 0, 600, " 秒", 5)
+        cool_spec = specs["cooldown_seconds"]
+        cool = self._make_spin("cooldown_seconds", cool_spec.lo, cool_spec.hi,
+                               " 秒", cool_spec.step)
         self.add_field_row(card, "固定冷却（秒）", cool)
 
     def _build_event(self):
@@ -543,20 +551,24 @@ class ScriptParamDialog(CardDialog):
         combo = QComboBox(self)
         combo.setFixedWidth(220)
         current = self._item.get("pick_mode") or "resource_gift"
-        for mode in EVENT_MODES:
+        specs = PARAM_SPECS["Event"]
+        for mode in specs["pick_mode"].choices:
             combo.addItem(EVENT_MODE_LABELS.get(mode, mode), mode)
         idx = combo.findData(current)
         combo.setCurrentIndex(idx if idx >= 0 else 0)
         self._fields["pick_mode"] = combo
         self.add_field_row(card, "拾取模式", combo)
         self.add_divider(card)
-        gift = self._make_spin("gift_quiet_minutes", 1, 1440, " 分", 5)
+        quiet_spec = specs["gift_quiet_minutes"]
+        gift = self._make_spin("gift_quiet_minutes", quiet_spec.lo, quiet_spec.hi,
+                               " 分", quiet_spec.step)
         self.add_field_row(card, "gift 沉寂时间", gift,
                            hint="发现一次 gift 后这么多分钟内不再重复点")
 
     def _build_codes(self):
         card = self.add_card("检查频率")
-        spin = self._make_spin("interval_hours", 1, 24, " 小时")
+        spec = PARAM_SPECS["Codes"]["interval_hours"]
+        spin = self._make_spin("interval_hours", spec.lo, spec.hi, " 小时")
         self.add_field_row(card, "检查间隔（小时）", spin)
 
     # ---- AutoFarm
@@ -571,7 +583,8 @@ class ScriptParamDialog(CardDialog):
         row.setSpacing(12)
         combo = QComboBox(self)
         combo.setFixedWidth(190)
-        for mode, label in AUTOFARM_MODE_LABELS:
+        for mode in PARAM_SPECS["AutoFarm"]["mode"].choices:
+            label = dict(AUTOFARM_MODE_LABELS).get(mode, mode)
             combo.addItem(label, mode)
         current = str(self._item.get("mode") or "statue")
         idx = combo.findData(current)

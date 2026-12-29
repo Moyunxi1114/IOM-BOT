@@ -267,6 +267,10 @@ class MainWindow(QWidget):
         if hasattr(page, "on_shown"):
             page.on_shown()
 
+    def show_page(self, key: str):
+        """供 AI 控制通道切换页面（key：log / scripts / tools / settings）。"""
+        self._switch_page(key)
+
     def show_log_page(self):
         """从「最近识别」跳转到运行日志页（并切到当前日志）。"""
         self._pages["log"].set_mode("current")

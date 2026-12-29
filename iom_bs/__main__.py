@@ -13,7 +13,9 @@ if __package__ in (None, ""):
     runpy.run_module("iom_bs", run_name="__main__")
     raise SystemExit
 
+import copy
 import ctypes
+import json
 import time
 
 from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal
@@ -21,12 +23,13 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
 from . import APP_NAME, APP_VERSION
-from .app import install_crash_log, set_autostart
+from .app import autostart_enabled, install_crash_log, set_autostart
 from .config import (
-    CARD_SHOT_DIR, ICON_PATH, LOGS_DIR, TEMPLATE_DIR, TOOL_RELICS, load_config,
-    save_config,
+    AUTOFARM_STATE_PATH, CARD_SHOT_DIR, ICON_PATH, LOGS_DIR, TEMPLATE_DIR,
+    TOOL_RELICS, load_config, save_config,
 )
 from .contracts import EngineCallbacks, RunSnapshot
+from .control import ControlError, encode_reply, execute, parse_request
 from .engine.scheduler import Engine, build_runtime_config
 from .logbus import LogBus, is_abnormal_entry
 from .ui.main_window import MainWindow
@@ -35,7 +38,6 @@ from .ui.tray import Tray
 
 IPC_NAME = "IOM-BOT.ShowWindow"
 SINGLE_MUTEX_NAME = "IOM-BOT.SingleInstance"
-CTL_COMMANDS = ("pause", "resume", "status")
 CTL_RESULT_FILE = "ctl-result.txt"
 AUTO_START_DELAY_MS = 3000      # 打开满 3 秒后自动开始挂机
 LOG_PUMP_MS = 33                # 日志合批投递（约 30fps）
@@ -45,20 +47,21 @@ AUTO_RESUME_WARN_SECONDS = 10   # 超时自动继续前先预告 10 秒（给取
 _SINGLE_MUTEX = None
 
 
-def _send_control(command: str) -> tuple[bool, str]:
-    """向已运行实例发控制命令；返回 (是否送达, 回复文本)。"""
+def _send_control(argv: list, wait_reply: bool = True) -> tuple[bool, str]:
+    """向已运行实例发控制命令（argv token 列表，避免带空格的值被拆散）。"""
     sock = QLocalSocket()
     sock.connectToServer(IPC_NAME)
     if not sock.waitForConnected(500):
         return False, ""
-    sock.write(command.encode("utf-8"))
+    payload = json.dumps({"argv": [str(a) for a in argv]}, ensure_ascii=True) + "\n"
+    sock.write(payload.encode("utf-8"))
     sock.flush()
     sock.waitForBytesWritten(500)
-    if command == "show":
+    if not wait_reply:
         sock.disconnectFromServer()
         return True, ""
     data = b""
-    deadline = time.monotonic() + 1.5
+    deadline = time.monotonic() + 2.0
     while not data.endswith(b"\n"):
         left = int((deadline - time.monotonic()) * 1000)
         if left <= 0:
@@ -72,7 +75,7 @@ def _send_control(command: str) -> tuple[bool, str]:
 
 def _notify_existing():
     """通知已经在跑的实例把窗口叫到前台。"""
-    _send_control("show")
+    _send_control(["show"], wait_reply=False)
 
 
 def _single_instance_guard() -> bool:
@@ -92,7 +95,7 @@ def _single_instance_guard() -> bool:
 
 
 def _start_show_server(control) -> QLocalServer:
-    """本地控制通道：show / pause / resume / status，非 show 命令回一行状态文本。"""
+    """本地控制通道：--ctl 语义命令（JSON 请求/回包，仅同用户可连）。"""
     QLocalServer.removeServer(IPC_NAME)
     server = QLocalServer()
     server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
@@ -102,13 +105,22 @@ def _start_show_server(control) -> QLocalServer:
         while server.hasPendingConnections():
             conn = server.nextPendingConnection()
             try:
-                conn.waitForReadyRead(500)
-                command = bytes(conn.readAll()).decode("utf-8", "replace").strip()
-                reply = control(command)
-                if reply:
-                    conn.write((reply + "\n").encode("utf-8"))
-                    conn.flush()
-                    conn.waitForBytesWritten(500)
+                data = b""
+                deadline = time.monotonic() + 0.5
+                while not data.endswith(b"\n"):
+                    left = int((deadline - time.monotonic()) * 1000)
+                    if left <= 0:
+                        break
+                    if not conn.waitForReadyRead(left):
+                        break
+                    chunk = bytes(conn.readAll())
+                    if not chunk:
+                        break
+                    data += chunk
+                reply = control(data.decode("utf-8", "replace"))
+                conn.write((encode_reply(reply) + "\n").encode("utf-8"))
+                conn.flush()
+                conn.waitForBytesWritten(500)
                 conn.disconnectFromServer()
             except Exception:
                 pass
@@ -126,6 +138,14 @@ def _idle_snapshot() -> RunSnapshot:
         obelisk_ready_at=0.0, gap_total=0.0, gap_remaining=0.0, gift_total=0,
         shot_dir=CARD_SHOT_DIR, adb_serial="", obelisk_main_enabled=False,
         obelisk_gap_enabled=False)
+
+
+def _fmt_value(value) -> str:
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, (list, tuple)):
+        return ",".join(str(v) for v in value)
+    return str(value)
 
 
 class _EngineBridge(QObject):
@@ -242,31 +262,234 @@ class _MainApp:
             return "stopping"
         return "paused" if engine.paused else "running"
 
-    def _on_control(self, command: str) -> str:
-        """本地 IPC 命令分发（--ctl）：show / pause / resume / status。"""
-        if command == "show":
-            self.show_window()
-            return ""
-        if command == "pause":
+    def _on_control(self, text: str) -> dict:
+        """本地 IPC 命令分发（--ctl）：解析请求后走 control.execute，统一 JSON 回包。"""
+        tokens = parse_request(text)
+        if tokens is None:
+            return {"ok": False, "error": "无法解析命令", "code": 2}
+        return execute(self, tokens)
+
+    # ------------------------------------------------------------ AI 控制通道（--ctl 主机动作）
+
+    def _publish_ctl(self, summary: str):
+        self.bus.publish("AI 控制：" + summary)
+
+    def _restore_cfg(self, old):
+        for field in ("version", "engine", "auto_start", "pause_remind_minutes",
+                      "pause_resume_minutes", "window", "loop", "scripts", "tools"):
+            setattr(self.cfg, field, getattr(old, field))
+
+    def _ctl_commit(self, old, summary: str):
+        """写盘并同步引擎；失败回滚 cfg 到 old 并抛 ControlError。"""
+        ok, _note = self._save_and_sync()
+        if not ok:
+            self._restore_cfg(old)
+            raise ControlError("保存 config.json 失败，已回滚", 3)
+        self._publish_ctl(summary)
+
+    def ctl_start(self) -> dict:
+        if self.engine is not None and not self.engine.is_alive():
+            self._poll_engine()
+        if self.engine is not None:
+            raise ControlError("已在运行", 3)
+        if not self.start_engine():
+            raise ControlError("启动失败，详见运行日志", 3)
+        self._publish_ctl("开始运行")
+        return {"state": self._ctl_state()}
+
+    def ctl_stop(self) -> dict:
+        engine = self.engine
+        if engine is None or not engine.is_alive():
+            raise ControlError("未在运行", 3)
+        self.stop_engine()
+        self._publish_ctl("停止运行")
+        return {"state": self._ctl_state()}
+
+    def ctl_pause(self) -> dict:
+        engine = self.engine
+        if engine is not None and engine.is_alive():
             self.pause_engine("ctl")
-            return self._ctl_state()
-        if command == "resume":
+            self._publish_ctl("暂停运行")
+        return {"state": self._ctl_state()}
+
+    def ctl_resume(self) -> dict:
+        engine = self.engine
+        if engine is not None and engine.is_alive():
             self.resume_engine()
-            return self._ctl_state()
-        if command == "status":
-            return self._ctl_state()
-        return ""
+            self._publish_ctl("继续运行")
+        return {"state": self._ctl_state()}
+
+    def ctl_status(self) -> dict:
+        engine = self.engine
+        if engine is not None and engine.is_alive():
+            snap = engine.snapshot()
+            elapsed = time.time() - self._run_started
+        else:
+            snap = self._last_snap
+            elapsed = self._elapsed
+        state = self._ctl_state()
+        return {
+            "state": state,
+            "pause_source": self._pause_source if state == "paused" else "",
+            "phase": snap.phase,
+            "current_name": snap.current_name,
+            "current_branch": snap.current_branch,
+            "step_index": snap.step_index,
+            "step_total": snap.step_total,
+            "step_label": snap.step_label,
+            "rounds_completed": snap.rounds_completed,
+            "round_done": snap.round_done,
+            "round_total": snap.round_total,
+            "gift_total": snap.gift_total,
+            "gap_total": round(float(snap.gap_total), 1),
+            "gap_remaining": round(float(snap.gap_remaining), 1),
+            "elapsed": round(max(0.0, float(elapsed)), 1),
+            "last_error": snap.last_error,
+            "adb_serial": snap.adb_serial,
+        }
+
+    def ctl_quit(self) -> dict:
+        self._publish_ctl("退出程序")
+        QTimer.singleShot(150, self.quit_app)   # 先让回包写完再退出
+        return {"state": "quitting"}
+
+    def ctl_show(self) -> dict:
+        self.show_window()
+        return {}
+
+    def ctl_hide(self) -> dict:
+        self.hide_to_tray()
+        return {}
+
+    def ctl_page(self, key: str) -> dict:
+        self.window.show_page(key)
+        return {"page": key}
+
+    def ctl_config_dump(self) -> dict:
+        return {"config": self.cfg.to_dict()}
+
+    def ctl_script_enable(self, name: str, enabled: bool) -> dict:
+        old = copy.deepcopy(self.cfg)
+        item = self.cfg.scripts.items.setdefault(name, {})
+        item["enabled"] = bool(enabled)
+        self._ctl_commit(old, "scripts enable %s %s"
+                         % (name, "on" if enabled else "off"))
+        self.window._pages["scripts"].set_item_enabled(name, bool(enabled))
+        return {"name": name, "enabled": bool(enabled)}
+
+    def ctl_script_set(self, name: str, values: dict) -> dict:
+        old = copy.deepcopy(self.cfg)
+        item = self.cfg.scripts.items.setdefault(name, {})
+        item.update(values)
+        summary = "scripts set %s %s" % (
+            name, " ".join("%s=%s" % (k, _fmt_value(v)) for k, v in values.items()))
+        self._ctl_commit(old, summary)
+        return {"name": name, "values": values}
+
+    def ctl_script_order(self, branch: str, names: list) -> dict:
+        old = copy.deepcopy(self.cfg)
+        if branch == "main":
+            self.cfg.scripts.main_order = list(names)
+        else:
+            self.cfg.scripts.gap_order = list(names)
+        self._ctl_commit(old, "scripts order %s %s" % (branch, ",".join(names)))
+        self.window._pages["scripts"].sync_from_config()
+        return {"branch": branch, "order": list(names)}
+
+    def ctl_clear_records(self, name: str) -> dict:
+        from .engine.scripts.autofarm import clear_autofarm_records
+        clear_autofarm_records(AUTOFARM_STATE_PATH)
+        self._publish_ctl("scripts clear-records %s" % name)
+        return {"name": name}
+
+    def ctl_interval(self, minutes: int, seconds: int) -> dict:
+        old = copy.deepcopy(self.cfg)
+        self.cfg.loop.gap_minutes = int(minutes)
+        self.cfg.loop.gap_seconds = int(seconds)
+        self._ctl_commit(old, "interval %d分%d秒" % (minutes, seconds))
+        self.window._pages["scripts"].sync_from_config()
+        return {"gap_minutes": int(minutes), "gap_seconds": int(seconds)}
+
+    def ctl_tool_set(self, tool_id: str, values: dict) -> dict:
+        old = copy.deepcopy(self.cfg)
+        self.cfg.tools.relics_refresh.update(values)
+        summary = "tools set %s %s" % (
+            tool_id, " ".join("%s=%s" % (k, _fmt_value(v)) for k, v in values.items()))
+        self._ctl_commit(old, summary)
+        self.window._pages["tools"].refresh_from_config()
+        return {"tool": tool_id, "values": values}
+
+    def ctl_settings_set(self, values: dict) -> dict:
+        values = dict(values)
+        want_autostart = values.pop("autostart", None)
+        old = copy.deepcopy(self.cfg)
+        old_autostart = autostart_enabled()
+        engine = self.cfg.engine
+        for key, value in values.items():
+            if key == "auto_start":
+                self.cfg.auto_start = bool(value)
+            elif key == "adb_path":
+                engine.adb_path = value
+            elif key == "adb_serial":
+                engine.adb_serial = value
+            elif key == "interval_ms":
+                engine.interval_ms = int(value)
+            elif key == "item_timeout":
+                engine.item_timeout = int(value)
+            elif key == "run_once_timeout":
+                engine.run_once_timeout = int(value)
+            elif key == "card_shot":
+                engine.card_shot = bool(value)
+            elif key == "card_shot_keep_days":
+                engine.card_shot_keep_days = int(value)
+            elif key == "pause_remind_minutes":
+                self.cfg.pause_remind_minutes = int(value)
+            elif key == "pause_resume_minutes":
+                self.cfg.pause_resume_minutes = int(value)
+        autostart_changed = False
+        if want_autostart is not None and bool(want_autostart) != old_autostart:
+            if not self.apply_autostart(bool(want_autostart)):
+                self._restore_cfg(old)
+                raise ControlError("设置开机自启动失败，详见运行日志", 3)
+            autostart_changed = True
+        ok, _note = self._save_and_sync()
+        if not ok:
+            self._restore_cfg(old)
+            if autostart_changed:
+                self.apply_autostart(old_autostart)
+            raise ControlError("保存 config.json 失败，已回滚", 3)
+        pairs = ["%s=%s" % (k, _fmt_value(v)) for k, v in values.items()]
+        if want_autostart is not None:
+            pairs.append("autostart=%s" % ("on" if want_autostart else "off"))
+        self._publish_ctl("settings set %s" % " ".join(pairs))
+        page = self.window._pages["settings"]
+        page.refresh_from_config()
+        page.on_shown()
+        return {"values": values}
+
+    def ctl_log_mode(self, mode: str) -> dict:
+        self.window._pages["log"].set_mode(mode)
+        return {"mode": mode}
+
+    def ctl_log_compact(self, flag: bool) -> dict:
+        self.window._pages["log"].set_compact(flag)
+        return {"compact": bool(flag)}
+
+    def ctl_log_clear(self) -> dict:
+        self.window._pages["log"].clear_view()
+        self._publish_ctl("清空日志视图")
+        return {}
 
     # ------------------------------------------------------------ 引擎控制
 
-    def start_engine(self):
+    def start_engine(self) -> bool:
         if self.engine is not None:
-            return
+            return False
         try:
             runtime = build_runtime_config(self.cfg)
         except Exception as exc:
             self.bus.publish("构建运行配置失败：%s" % exc)
-            return
+            return False
         callbacks = EngineCallbacks(
             on_log=self._bridge.log_line.emit,
             on_hit=self._bridge.hit.emit,
@@ -284,6 +507,7 @@ class _MainApp:
         self.window._pages["scripts"].clear_recent()
         engine.start()
         self._poll_engine()
+        return True
 
     def pause_engine(self, source: str = "user"):
         """暂停引擎。source="user" 为界面手动暂停（参与提醒/自动继续）；"ctl" 为 AI 控制暂停（不参与）。"""
@@ -413,15 +637,15 @@ class _MainApp:
 
     # ------------------------------------------------------------ 配置
 
-    def on_config_changed(self):
+    def _save_and_sync(self) -> tuple[bool, str]:
+        """保存配置并同步运行中的引擎；返回 (是否成功, 同步说明)。"""
         ok = False
         try:
             ok = save_config(self.cfg, log=self.bus.publish)
         except Exception as exc:
             self.bus.publish("配置保存异常：%s" % exc)
         if not ok:
-            self.window._pages["settings"].notify_saved(False, "写入 config.json 失败，详见日志")
-            return
+            return False, ""
         note = ""
         engine = self.engine
         if engine is not None and engine.is_alive():
@@ -430,6 +654,13 @@ class _MainApp:
                 note = " · 已同步运行中的引擎"
             except Exception as exc:
                 self.bus.publish("同步引擎配置失败：%s" % exc)
+        return True, note
+
+    def on_config_changed(self):
+        ok, note = self._save_and_sync()
+        if not ok:
+            self.window._pages["settings"].notify_saved(False, "写入 config.json 失败，详见日志")
+            return
         self.window._pages["settings"].notify_saved(True, note)
         self.bus.publish("配置已保存到 config.json" + ("，并同步到运行中的引擎" if note else ""))
 
@@ -489,13 +720,14 @@ class _MainApp:
             except Exception as exc:
                 self.bus.publish("同步引擎配置失败：%s" % exc)
 
-    def apply_autostart(self, enable: bool):
+    def apply_autostart(self, enable: bool) -> bool:
         ok, info = set_autostart(bool(enable))
         if ok:
             self.bus.publish("开机自启动已%s" % ("开启" if enable else "关闭"))
         else:
             self.bus.publish("开机自启动设置失败：%s" % info)
             self.window._pages["settings"].on_shown()
+        return ok
 
     # ------------------------------------------------------------ 退出
 
@@ -524,33 +756,56 @@ class _MainApp:
         self.qapp.quit()
 
 
-def _run_ctl(command: str) -> int:
-    """命令行控制客户端：--ctl pause|resume|status；回复写 logs\\ctl-result.txt。"""
-    if command not in CTL_COMMANDS:
-        return 2
-    _core = QCoreApplication(sys.argv[:1])
-    ok, reply = _send_control(command)
-    if not ok:
-        reply = "IOM-BOT 未在运行"
-    elif not reply:
-        reply = "IOM-BOT 无响应"
+def _write_ctl_result(reply: dict):
+    """控制命令回包写入 logs\\ctl-result.txt（UTF-8 可读 JSON）。"""
     try:
         os.makedirs(LOGS_DIR, exist_ok=True)
         with open(os.path.join(LOGS_DIR, CTL_RESULT_FILE), "w", encoding="utf-8") as fp:
-            fp.write(reply + "\n")
+            fp.write(json.dumps(reply, ensure_ascii=False, indent=2) + "\n")
     except OSError:
         pass
+
+
+def _run_ctl(args: list) -> int:
+    """命令行控制客户端：--ctl <命令...>；JSON 回包写 logs\\ctl-result.txt 与 stdout。"""
+    if not args:
+        reply = {"ok": False, "error": "缺少命令", "code": 2}
+        _write_ctl_result(reply)
+        if sys.stdout is not None:
+            print(encode_reply(reply))
+        return 2
+    _core = QCoreApplication(sys.argv[:1])
+    ok, raw = _send_control(args)
+    if not ok:
+        reply = {"ok": False, "error": "IOM-BOT 未在运行", "code": 1}
+    elif not raw:
+        reply = {"ok": False, "error": "IOM-BOT 无响应", "code": 1}
+    else:
+        try:
+            reply = json.loads(raw)
+            if not isinstance(reply, dict):
+                raise ValueError
+        except ValueError:
+            reply = {"ok": False, "error": "无效回复：%s" % raw, "code": 1}
+    _write_ctl_result(reply)
     if sys.stdout is not None:
-        print(reply)
-    return 0 if ok and reply != "IOM-BOT 无响应" else 1
+        try:
+            print(encode_reply(reply))
+        except Exception:
+            pass
+    if reply.get("ok"):
+        return 0
+    try:
+        return int(reply.get("code") or 1)
+    except (TypeError, ValueError):
+        return 1
 
 
 def main() -> int:
     argv = sys.argv[1:]
     if "--ctl" in argv:
         idx = argv.index("--ctl")
-        command = argv[idx + 1].strip().lower() if idx + 1 < len(argv) else ""
-        return _run_ctl(command)
+        return _run_ctl([arg for arg in argv[idx + 1:]])
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
