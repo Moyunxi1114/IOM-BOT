@@ -161,11 +161,11 @@ class DroneRecognizer(RecognizerBase):
         if not text or "?" in text:
             return False
         return bool(re.fullmatch(
-            r"(?:\d+d(?:\d+h(?:\d+m)?)?|\d+h(?:\d+m)?|\d+m)",
+            r"(?:\d+d(?:\d+h(?:\d+m)?)?|\d+h(?:\d+m)?|\d+m|\d+:[0-5]\d)",
             text.strip().lower()))
 
     def _read_time_ocr(self, crop):
-        """用 RapidOCR 读 Drone 时间标签，返回归一化后的合法时间（如 2d01h），失败返回空串。"""
+        """用 RapidOCR 读 Drone 时间标签，返回归一化后的合法时间（如 2d01h、0:34），失败返回空串。"""
         if crop is None or crop.size == 0:
             return ""
         try:
@@ -174,8 +174,11 @@ class DroneRecognizer(RecognizerBase):
         except Exception:
             return ""
         text = raw.lower()
-        text = text.translate(str.maketrans({"o": "0", "l": "1", "i": "1", "|": "1"}))
-        text = re.sub(r"[^0-9dhm]", "", text)
+        text = text.translate(str.maketrans({"o": "0", "l": "1", "i": "1", "|": "1", "：": ":"}))
+        text = re.sub(r"[^0-9dhm:]", "", text)
+        if re.fullmatch(r"\d{2,4}", text):
+            # 0:00 的冒号 OCR 偶尔漏掉（读成 0 00 / 000），按 M:SS 补回
+            text = text[:-2] + ":" + text[-2:]
         return text if self._time_text_valid(text) else ""
 
     def _read_drone_time(self, frame, region):
@@ -187,14 +190,19 @@ class DroneRecognizer(RecognizerBase):
 
     @staticmethod
     def _time_need_refill(text, max_hours):
-        """判断剩余时间是否低于阈值。换算成分钟再比，读不准返回 False。
+        """判断剩余时间是否低于阈值。换算成分钟/秒再比，读不准返回 False。
 
         11h20m → 680 分钟，补；2d00h → 2880 分钟，不补（默认阈值 48 小时）；
-        23h → 1380 分钟，补。
+        23h → 1380 分钟，补；燃料不足 1 小时时游戏显示 M:SS 倒计时（0:00、0:34），
+        按 分×60+秒 换算后恒低于阈值，补。
         """
         if not text:
             return False
         s = text.strip().lower()
+        colon = re.fullmatch(r"(\d+):([0-5]\d)", s)
+        if colon:
+            total_seconds = int(colon.group(1)) * 60 + int(colon.group(2))
+            return total_seconds < max_hours * 3600
         total = 0
         m = re.search(r"(\d+)d", s)
         if m:
