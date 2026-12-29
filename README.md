@@ -11,7 +11,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 
 | 分支 | 脚本 | 说明 |
 |---|---|---|
-| 挂机 | AutoFarm | 自动切层刷资源（⚙ 模式：雕像 / 观星 / 黑洞；Game JSON 统计同步、无人机套装/Contract 预设/最优楼层切换、星卡升级、黑洞数值反查与 Feed；默认关闭；消费型流程尚未实机验证） |
+| 挂机 | AutoFarm | 自动切层刷资源（⚙ 模式：雕像 / 观星 / 黑洞；Game JSON 统计同步、无人机套装/Contract 预设/最优楼层切换、星卡升级、黑洞数值反查与 Feed；默认关闭；Contract 单次购买成功与黑洞 Feed 确认弹窗尚未实机验证，其余主流程已实机走通） |
 | 挂机 | Card | 抽卡牌（OCR 提示框文字；无参数；本次清理出现 10/10 卡牌时自动进 Cards 合成/升阶） |
 | 挂机 | Store | 商店免费礼包领取（绿色填充达标自动点 Freebie Claim） |
 | 挂机 | Lootbug | 清理 Lootbug（⚙ 漂移阈值，按 Lootbug 计数） |
