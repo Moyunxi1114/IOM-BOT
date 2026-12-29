@@ -36,7 +36,6 @@ _PARAM_META = {
     "Drone": ("无人机：升级 / 买油 / 燃料", "D"),
     "Lootbug": ("清理 Lootbug", "L"),
     "Bomb": ("按队列投弹", "B"),
-    "Obelisk": ("长按方尖碑", "O"),
     "Event": ("活动礼包拾取", "E"),
     "Codes": ("Wiki 兑换码", "C"),
     "AutoFarm": ("自动切层刷资源 · 参数设置", "A"),
@@ -533,18 +532,6 @@ class ScriptParamDialog(CardDialog):
 
     def _update_bomb_count(self):
         self._bomb_count.setText("共 %d 发" % len(self._bomb_editor.queue()))
-
-    def _build_obelisk(self):
-        card = self.add_card("时间参数")
-        specs = PARAM_SPECS["Obelisk"]
-        hold_spec = specs["hold_seconds"]
-        hold = self._make_spin("hold_seconds", hold_spec.lo, hold_spec.hi, " 秒")
-        self.add_field_row(card, "长按时长（秒）", hold)
-        self.add_divider(card)
-        cool_spec = specs["cooldown_seconds"]
-        cool = self._make_spin("cooldown_seconds", cool_spec.lo, cool_spec.hi,
-                               " 秒", cool_spec.step)
-        self.add_field_row(card, "固定冷却（秒）", cool)
 
     def _build_event(self):
         card = self.add_card("拾取规则")

@@ -369,20 +369,6 @@ def _merge_items(raw_items, defaults: dict, warnings: list) -> dict:
                 elif value is not None:
                     warnings.append("%s 类型不符，已回退默认值" % path)
                 continue
-            if key == "hold_seconds":
-                value = user.get("hold_seconds")
-                if isinstance(value, (int, float)) and not isinstance(value, bool):
-                    out[name][key] = max(1.0, float(value))
-                elif value is not None:
-                    warnings.append("%s 类型不符，已回退默认值" % path)
-                continue
-            if key == "cooldown_seconds":
-                value = user.get("cooldown_seconds")
-                if isinstance(value, (int, float)) and not isinstance(value, bool):
-                    out[name][key] = max(0.0, float(value))
-                elif value is not None:
-                    warnings.append("%s 类型不符，已回退默认值" % path)
-                continue
             if key == "interval_hours":
                 value = user.get("interval_hours")
                 if isinstance(value, int) and not isinstance(value, bool):

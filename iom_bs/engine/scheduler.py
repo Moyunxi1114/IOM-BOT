@@ -159,7 +159,7 @@ class Engine(
         # 子项执行顺序：界面拖动后写入 config/order 与 gap_order
         self._order, self._gap_order = normalize_script_partition(
             config.get("order") or [], config.get("gap_order") or [])
-        # Obelisk 统一固定冷却到期时间；主流程不检查，间隔调度检查
+        # Obelisk 冷却到期时间（按 Fight Duration 动态算）；主流程不检查，间隔调度检查
         self._obelisk_ready_at = 0.0
         # Codes 到点检查闸门时间；启动时从状态文件 next_check_at 恢复，重启不重置
         self._codes_ready_at = 0.0
@@ -959,7 +959,7 @@ class Engine(
         item_n = self._item_cfg(name)
         if status == "ran":
             if name == "Obelisk":
-                # Obelisk 只看统一固定冷却时间戳
+                # Obelisk 只看冷却到期时间戳
                 next_check[name] = 0.0
             else:
                 next_check[name] = (time.monotonic()

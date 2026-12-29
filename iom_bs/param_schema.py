@@ -65,10 +65,6 @@ PARAM_SPECS = {
         "queue": BombQueueField(BOMB_QUEUE_MAX),
         "close_panel": BoolField(),
     },
-    "Obelisk": {
-        "hold_seconds": IntField(5, 180),
-        "cooldown_seconds": IntField(0, 600, 5),
-    },
     "Event": {
         "pick_mode": ChoiceField(tuple(EVENT_MODES)),
         "gift_quiet_minutes": IntField(1, GIFT_QUIET_MAX_MINUTES, 5),

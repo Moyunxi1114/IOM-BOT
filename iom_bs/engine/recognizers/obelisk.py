@@ -1,14 +1,36 @@
 # -*- coding: utf-8 -*-
-"""Obelisk 识别器：战斗页右上角 Exit 按钮判定。"""
+"""Obelisk 识别器：战斗页右上角 Exit 按钮判定、Fight Duration 读数。"""
 from __future__ import annotations
 
+import re
+
+import cv2
 import numpy as np
 
-from ...vision import OB_EXIT_BOX, OB_EXIT_RED
+from ...vision import OB_EXIT_BOX, OB_EXIT_RED, OB_FIGHT_DURATION_BOX
 from .base import RecognizerBase
 
 
 class ObeliskRecognizer(RecognizerBase):
+    def fight_duration_seconds(self, frame):
+        """读 Obelisk Stats 面板的 Fight Duration（M:SS）→ 秒数；读不到返回 None。"""
+        if frame is None or getattr(frame, "size", 0) == 0:
+            return None
+        x1, y1, x2, y2 = self._viewport.xyxy(OB_FIGHT_DURATION_BOX, frame.shape[:2])
+        crop = frame[max(0, y1):max(0, y2), max(0, x1):max(0, x2)]
+        if crop.size == 0:
+            return None
+        big = cv2.resize(crop, (0, 0), fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+        lines = self._rapid_ocr_lines(big)
+        text = "".join(str(it[4] or "") for it in lines if it[4])
+        m = re.search(r"(\d{1,2}):([0-5]\d)", re.sub(r"\s+", "", text))
+        if m is None:
+            return None
+        dur = int(m.group(1)) * 60 + int(m.group(2))
+        if dur < 1 or dur > 600:
+            return None
+        return dur
+
     def is_ob_exit(self, frame):
         """判断右上角那个是不是 Obelisk 战斗页的 Exit：红底 + 居中白叉。
 

@@ -18,8 +18,12 @@ class SequenceScriptMixin:
         self._lootbug_prepare(name, item, frame)
         t0 = time.monotonic()
         self._step_fail = ""
+        if name == "Obelisk":
+            self._obelisk_dyn_fight = None
         ok = self._run_sequence(name, item, templates, (cx, cy))
         cost = time.monotonic() - t0
+        if ok and name == "Obelisk" and not self._obelisk_confirm_main():
+            ok = False
         if ok:
             self._record_hits(name, 1)
             if name == "Obelisk":
@@ -254,6 +258,23 @@ class SequenceScriptMixin:
             self._leave_and_stop(name, step)
             return "stop"
         pos = step.get("pos") or attack_hit
+        if name == "Obelisk":
+            dur = self._recognizer.fight_duration_seconds(frame)
+            if dur is None:
+                self._step_fail = "未识别到 Fight Duration"
+                self._log("%s 第 %d 步：%s —— 未识别到 Fight Duration，放弃长按"
+                          % (name, index, self._step_label(step)))
+                self._leave_and_stop(name, step)
+                return "stop"
+            secs = float(dur + 1)
+            self._obelisk_dyn_fight = dur
+            self._device.long_press(int(pos[0]), int(pos[1]), secs)
+            self._log("%s 第 %d 步：%s → 同帧未见 ClaimVictory，Attack 亮红，"
+                      "Fight Duration %d:%02d（%d 秒）→ 长按 (%d, %d) %.1f 秒"
+                      % (name, index, self._step_label(step),
+                         dur // 60, dur % 60, dur,
+                         int(pos[0]), int(pos[1]), secs))
+            return "hold"
         secs = float(item.get("press_seconds") or 3.0)
         self._device.long_press(int(pos[0]), int(pos[1]), secs)
         self._log("%s 第 %d 步：%s → 同帧未见 ClaimVictory，Attack 亮红，长按 (%d, %d) %.1f 秒"

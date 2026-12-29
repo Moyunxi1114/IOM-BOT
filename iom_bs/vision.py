@@ -75,7 +75,7 @@ def _fixed_geometry():
         },
         "Obelisk": {
             "action": "sequence", "trigger_pos": [1012, 527], "threshold": 0.85,
-            "cooldown": 0.0, "press_seconds": 66.0, "fixed_cooldown_seconds": 35.0,
+            "cooldown": 0.0,
             "sequence": [
                 {"desc": "点 Obelisk 按钮（固定坐标）", "pos": [1012, 527], "wait": 0},
                 {"desc": "同帧识别 Claim Victory / Attack；先领奖，否则亮红就长按，冷却则返回",
@@ -166,9 +166,6 @@ def build_geometry(cfg):
     bomb = scripts.get("Bomb") or {}
     items["Bomb"]["queue"] = list(bomb.get("queue") or [])
     items["Bomb"]["close_after"] = bool(bomb.get("close_panel", True))
-    obelisk = scripts.get("Obelisk") or {}
-    items["Obelisk"]["press_seconds"] = float(obelisk.get("hold_seconds", 66))
-    items["Obelisk"]["fixed_cooldown_seconds"] = float(obelisk.get("cooldown_seconds", 35))
     event = scripts.get("Event") or {}
     pick = str(event.get("pick_mode") or "resource_gift")
     items["Event"]["mode"] = pick if pick in EVENT_MODES else "resource_gift"
@@ -317,6 +314,12 @@ OB_EXIT_BOX = (976, 490, 1048, 564)   # 注意是 x1,y1,x2,y2（_red_ratio 的�
 OB_EXIT_RED = 0.30
 OB_EXIT_POS = (1012, 527)
 OB_RETURN_POS = (540, 1277)
+
+# Obelisk Stats 卡第 4 行「Fight Duration: M:SS」（1080×1920 基准，x1,y1,x2,y2；
+# 19:11 现场截图实测行亮像素 y 628–655 / x 316–755，3x 放大 OCR 读出整行）。
+OB_FIGHT_DURATION_BOX = (262, 616, 800, 668)
+# 没识别到 Fight Duration（放弃长按的轮次）时用的兜底冷却，避免连续开面板重试
+OB_FALLBACK_COOLDOWN = 35.0
 
 # 活动页底部第一排的五个按钮（Fight/Refinery/Training/Snowflakes/Rewards），
 # 主界面没有这一排。按钮是纯静态 UI，实测活动页像素差 0.0、主界面 60~90，比看返回按钮稳。

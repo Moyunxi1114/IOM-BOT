@@ -79,9 +79,9 @@ SCRIPT_SPECS = (
     ScriptSpec(
         name="Obelisk", branch="gap", description="长按方尖碑",
         badge_colors=("#F3E8FF", "#7A52C7"),
-        has_param_dialog=True, needs_root_named_template=False,
+        has_param_dialog=False, needs_root_named_template=False,
         non_prompt_shot_prefixes=(), gap_once=False,
-        default_item={"enabled": False, "hold_seconds": 66, "cooldown_seconds": 35},
+        default_item={"enabled": False},
     ),
     ScriptSpec(
         name="Drone", branch="main", description="升级 / 买油 / 燃料",
