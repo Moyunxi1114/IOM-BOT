@@ -902,8 +902,20 @@ class AutoFarmScriptMixin:
                           % ((" ｜ 截图：" + shot) if shot else ""))
                 self._note_skip(name, "星卡列表不可读")
                 return
-            target_label = cards[0]["name"]
-            self._log("AutoFarm 观星：按隐藏满级后顶部第一张星卡选择 %s" % target_label)
+            top_card, frame, cards = self._stargazing_read_top_unmaxed_card()
+            if top_card is None:
+                shot = self._recognizer.save_shot(
+                    frame, "AutoFarm stargaze top slot unstable", force=True)
+                seen = "、".join("%s(y=%d)" % (c["name"], c["y_title"])
+                                 for c in (cards or [])) or "无"
+                self._log("AutoFarm 观星：隐藏满级后顶部槽位无稳定星卡（读到：%s），"
+                          "跳过本轮不改跟随/Wish%s"
+                          % (seen, (" ｜ 截图：" + shot) if shot else ""))
+                self._note_skip(name, "顶部星卡读取不稳定")
+                return
+            target_label = top_card["name"]
+            self._log("AutoFarm 观星：按隐藏满级后顶部第一张星卡选择 %s（y=%d）"
+                      % (target_label, top_card["y_title"]))
             card, last = self._stargazing_locate_star_card(target_label)
             if card is None:
                 frame = self._grab_checked(0.25)

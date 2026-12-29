@@ -25,6 +25,7 @@ from ...vision import (
     STARGAZING_MENU_POS, STARGAZING_SCROLL_DOWN, STARGAZING_SCROLL_UP,
     STARGAZING_TAB_POS, STARGAZING_WISH_POS,
     STARGAZING_WISH_ROTATION_POS, STAR_HIDE_CHECK_POS, STAR_HIDE_MENU_POS,
+    STAR_TOP_TITLE_BAND,
     STATS_ENTRY_POS, STATS_EXPORT_POS, STATS_MENU_POS, STATS_SCROLL_END,
     STATS_SCROLL_START, STATS_SCROLL_TIMES,
 )
@@ -521,6 +522,38 @@ class GameActionsMixin:
         if hit and frame is not None:
             return "ok", frame
         return "all_maxed", frame if frame is not None else self._grab_checked(0.25)
+
+    def _stargazing_read_top_unmaxed_card(self, timeout: float = 3.0):
+        """隐藏满级已在顶部开启后读顶部槽位未满级星卡，返回 (card, frame, cards)。
+
+        只接受标题 y 位于顶部槽位带且完全露出的首卡；连续两次读到同一星名、
+        y 差不超过 6px 才确认，避免过渡帧/漏识别把下一张卡当成顶部第一张。
+        """
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        prev = None
+        last_frame = None
+        last_cards = []
+        while not self._stop_flag.is_set() and not self._round_invalid:
+            frame = self._grab_checked(0.1)
+            if frame is not None:
+                last_frame = frame
+                cards = self._recognizer.read_visible_star_cards(frame) or []
+                last_cards = cards
+                top = cards[0] if cards else None
+                if (top is not None
+                        and top.get("fully_visible", False)
+                        and STAR_TOP_TITLE_BAND[0] <= top["y_title"] <= STAR_TOP_TITLE_BAND[1]):
+                    if (prev is not None and prev[0] == top["name"]
+                            and abs(prev[1] - top["y_title"]) <= 6):
+                        return top, frame, cards
+                    prev = (top["name"], top["y_title"])
+                else:
+                    prev = None
+            if time.monotonic() >= deadline:
+                break
+            if not self._sleep(0.12):
+                break
+        return None, last_frame, last_cards
 
     def _stargazing_ensure_hide_maxed(self) -> tuple[str, object]:
         """返回状态+帧：ok 可见星卡 / all_maxed 顶部开启并重试后仍无卡 / failed 操作失败。"""
