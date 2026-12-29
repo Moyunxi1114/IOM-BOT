@@ -11,12 +11,8 @@ import time
 from ...best_floor import recommend_for_target
 from ...config import AUTOFARM_MODES, AUTOFARM_STATE_PATH
 from ...game_json import DRONE_SUIT_NAMES, format_game_number, parse_game_number
-from ...stargazing import (
-    load_stargazing_data, read_stargazing_progress, star_entry_by_name,
-)
-from ...statues import (
-    STAR_NAMES, StatueStep, load_statue_costs, plan_remaining_steps,
-)
+from ...stargazing import load_stargazing_data, read_stargazing_progress
+from ...statues import StatueStep, load_statue_costs, plan_remaining_steps
 from ...vision import (
     CONTRACT_AUTO_POS, CONTRACT_ENTRY_POS, CONTRACT_MENU_POS,
     CONTRACT_MULT_POS, CONTRACT_SCROLL_UP,
@@ -892,41 +888,26 @@ class AutoFarmScriptMixin:
 
     def _autofarm_stargaze(self, name: str, state: dict):
         data, _src = load_stargazing_data()
-        stats = self._af_game_stats()
-        progress = read_stargazing_progress(stats) if stats else None
-        target = None
-        if progress is not None:
-            for star_name in STAR_NAMES[:20]:
-                entry = star_entry_by_name(star_name, data)
-                max_lv = int((entry or {}).get("max_level", 0) or 0)
-                if max_lv > 0 and int(progress.star_levels.get(star_name, 0)) < max_lv:
-                    target = star_name
-                    break
-            if target is None:
-                self._log("AutoFarm 观星：20 颗已解锁星星全部满级，自动关闭 AutoFarm 开关")
-                self._disable_item(name)
-                return
         if not self._stargazing_enter("stars", "AutoFarm"):
             self._note_skip(name, "无法进入 Stargazing")
             return
         card = None
-        target_label = target
+        target_label = None
         try:
             ok, frame = self._stargazing_ensure_hide_maxed()
             if not ok:
                 self._log("AutoFarm 观星：隐藏满级星星开关处理失败，跳过")
                 self._note_skip(name, "隐藏满级开关失败")
                 return
-            if target is None:
-                frame = self._grab_checked(0.3)
-                cards = self._recognizer.read_visible_star_cards(frame) if frame is not None else []
-                if not cards:
-                    self._log("AutoFarm 观星：隐藏满级开启后无可见星卡，判定 20 颗已满级/无可升级，"
-                              "自动关闭 AutoFarm 开关")
-                    self._disable_item(name)
-                    return
-                target_label = cards[0]["name"]
-                self._log("AutoFarm 观星：无 Game JSON，按隐藏满级后顶部第一张卡选择 %s" % target_label)
+            frame = self._grab_checked(0.3)
+            cards = self._recognizer.read_visible_star_cards(frame) if frame is not None else []
+            if not cards:
+                self._log("AutoFarm 观星：隐藏满级开启后无可见星卡，判定 20 颗已满级/无可升级，"
+                          "自动关闭 AutoFarm 开关")
+                self._disable_item(name)
+                return
+            target_label = cards[0]["name"]
+            self._log("AutoFarm 观星：按隐藏满级后顶部第一张星卡选择 %s" % target_label)
             card, last = self._stargazing_locate_star_card(target_label)
             if card is None:
                 frame = self._grab_checked(0.25)
