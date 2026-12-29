@@ -12,8 +12,8 @@ from ...game_json import DRONE_SUIT_NAMES, parse_game_number
 from ...statues import STAR_NAMES
 from ...vision import (
     CONTRACT_AUTO_BOX, CONTRACT_AUTO_OFF_MAX, CONTRACT_AUTO_WHITE_MIN,
-    CONTRACT_BUTTON_BOX_REL, CONTRACT_LIST_BOTTOM, CONTRACT_LIST_TOP,
-    CONTRACT_MULT_POS, DRONE_SUIT_EQUIPPED_WHITE_MIN,
+    CONTRACT_BUTTON_BOX_REL, CONTRACT_HIDE_BOX, CONTRACT_LIST_BOTTOM, CONTRACT_LIST_TOP,
+    CONTRACT_MULT_POS, CONTRACT_OPTIONS_BTN_BOX, DRONE_SUIT_EQUIPPED_WHITE_MIN,
     FLOOR_GREEN_MIN, FLOOR_WORLD_BOX,
     MINECART_ROW_H, MINECART_ROW_Y0,
     MINECART_STAR_ROW_START, MINECART_STAR_VAL_X,
@@ -195,6 +195,24 @@ class FarmRecognizer(RecognizerBase):
         return out, ""
 
     # ---- Contracts
+
+    def contract_menu_open(self, frame) -> bool:
+        """Contracts 左上菜单按钮变绿即 Menu Options 已展开。"""
+        if frame is None or frame.size == 0:
+            return False
+        green, _red, _dark = self._ratios(frame, CONTRACT_OPTIONS_BTN_BOX)
+        return green >= 0.25
+
+    def read_contract_hide_maxed(self, frame) -> str:
+        """只读 Hide Maxed Contract Upgrades 勾选态：on/off/unknown（需菜单已展开）。"""
+        if frame is None or frame.size == 0 or not self.contract_menu_open(frame):
+            return "unknown"
+        ratio = self._white_ratio(frame, CONTRACT_HIDE_BOX)
+        if ratio >= CONTRACT_AUTO_WHITE_MIN:
+            return "on"
+        if ratio <= CONTRACT_AUTO_OFF_MAX:
+            return "off"
+        return "unknown"
 
     def read_contract_auto_complete(self, frame) -> str:
         """返回 Auto Complete 勾选态 on/off/unknown。"""

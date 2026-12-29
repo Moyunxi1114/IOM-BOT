@@ -15,7 +15,7 @@ from ...stargazing import load_stargazing_data, read_stargazing_progress
 from ...statues import StatueStep, load_statue_costs, plan_remaining_steps
 from ...vision import (
     CONTRACT_AUTO_POS, CONTRACT_ENTRY_POS, CONTRACT_MENU_POS,
-    CONTRACT_MULT_POS, CONTRACT_SCROLL_UP,
+    CONTRACT_MULT_POS, CONTRACT_OPTIONS_POS, CONTRACT_SCROLL_UP,
 )
 from ..recognizers.stargazing import resolve_blackhole_slots
 
@@ -389,7 +389,8 @@ class AutoFarmScriptMixin:
     # ---------- Contract 预设
 
     def _af_contract_scroll_to_top(self):
-        prev_fp = None
+        frame = self._grab_checked(0.2)
+        prev_fp = self._device.fingerprint(frame) if frame is not None else None
         for _ in range(4):
             if self._stop_flag.is_set() or self._round_invalid:
                 return
@@ -408,35 +409,18 @@ class AutoFarmScriptMixin:
             row["official"] = match_contract_name(row.get("raw", ""))
         return rows
 
-    def _af_contract_scan_all(self) -> dict[str, dict]:
-        """从顶部滚到底，返回 {官方升级名: 行记录}。"""
-        self._af_contract_scroll_to_top()
-        found: dict[str, dict] = {}
-        last_sig = None
-        blank = 0
-        for _ in range(8):
-            if self._stop_flag.is_set() or self._round_invalid:
-                break
-            frame = self._grab_checked(0.3)
-            rows = self._af_contract_rows(frame)
-            if not rows:
-                blank += 1
-                if blank >= 2:
-                    break
-            else:
-                blank = 0
-            for row in rows:
-                name = row.get("official")
-                if name:
-                    found[name] = row
-            sig = tuple((r.get("official") or r.get("norm"), r.get("y_row"), r.get("state"))
-                        for r in rows)
-            if last_sig is not None and sig == last_sig:
-                break
-            last_sig = sig
-            self._af_swipe(CONTRACT_SCROLL_UP[0], CONTRACT_SCROLL_UP[1],
-                           duration=CONTRACT_SCROLL_UP[2], settle=0.5)
-        return found
+    def _af_contract_read_hide_maxed(self) -> str:
+        """只读隐藏满级开关（打开菜单读取后收起），不切换勾选状态。"""
+        self._af_click(CONTRACT_OPTIONS_POS)
+        hit, frame = self._poll_frame(
+            lambda f: self._recognizer.contract_menu_open(f), 0.9)
+        if not hit or frame is None:
+            return "unknown"
+        state = self._recognizer.read_contract_hide_maxed(frame)
+        self._af_click(CONTRACT_OPTIONS_POS)
+        self._poll_frame(
+            lambda f: not self._recognizer.contract_menu_open(f), 0.9)
+        return state
 
     def _af_contract_row_fp(self, frame, y_row: int):
         """取 Contract 行文字区域指纹，用于判断购买点击后的行刷新（不写死等待）。"""
@@ -451,34 +435,6 @@ class AutoFarmScriptMixin:
             return self._device.fingerprint(frame[y1:y2, x1:x2])
         except Exception:
             return None
-
-    def _af_contract_find_row(self, target_name: str) -> dict | None:
-        """从顶部向下滚动找到指定官方名所在行（返回带当前 y_row 的行）。"""
-        self._af_contract_scroll_to_top()
-        last_sig = None
-        blank = 0
-        for _ in range(8):
-            if self._stop_flag.is_set() or self._round_invalid:
-                return None
-            frame = self._grab_checked(0.3)
-            rows = self._af_contract_rows(frame)
-            if not rows:
-                blank += 1
-                if blank >= 2:
-                    return None
-            else:
-                blank = 0
-            for row in rows:
-                if row.get("official") == target_name:
-                    return row
-            sig = tuple((r.get("official") or r.get("norm"), r.get("y_row"), r.get("state"))
-                        for r in rows)
-            if last_sig is not None and sig == last_sig:
-                return None
-            last_sig = sig
-            self._af_swipe(CONTRACT_SCROLL_UP[0], CONTRACT_SCROLL_UP[1],
-                           duration=CONTRACT_SCROLL_UP[2], settle=0.5)
-        return None
 
     def _apply_contract_preset(self, target: str, state: dict) -> bool:
         """按 preset 清单优先级购买；固定 Buy 1；正常/异常退出都取消 Auto Complete。"""
@@ -518,6 +474,13 @@ class AutoFarmScriptMixin:
                           % (target, (" ｜ 截图：" + shot) if shot else ""))
                 return False
             entered = True
+            hide_state = self._af_contract_read_hide_maxed()
+            if hide_state == "on":
+                self._log("AutoFarm Contract 预设：隐藏满级已开启（Hide Maxed Contract Upgrades=on，只扫未满级项）")
+            elif hide_state == "off":
+                self._log("AutoFarm Contract 预设：隐藏满级未开启（Hide Maxed Contract Upgrades=off，扫描时跳过绿色 Maxed 行）")
+            else:
+                self._log("AutoFarm Contract 预设：隐藏满级状态未识别（按当前列表继续）")
             # 进入先勾上 Auto Complete；离开前统一取消
             if auto_state == "off":
                 self._af_click(CONTRACT_AUTO_POS)
@@ -548,23 +511,43 @@ class AutoFarmScriptMixin:
             self._log("AutoFarm Contract 预设开始：%s（清单 %d 项，优先级高→低）"
                       % (target, len(preset)))
             total_clicks = 0
-            for _outer in range(40):
+            self._af_contract_scroll_to_top()
+            prev_sig = None
+            blank = 0
+            for _step in range(30):
                 if self._stop_flag.is_set() or self._round_invalid:
                     ok = False
                     break
-                rows_map = self._af_contract_scan_all()
+                frame = self._grab_checked(0.25)
+                rows_now = self._af_contract_rows(frame)
+                if not rows_now:
+                    blank += 1
+                    if blank >= 2:
+                        break
+                    self._af_swipe(CONTRACT_SCROLL_UP[0], CONTRACT_SCROLL_UP[1],
+                                   duration=CONTRACT_SCROLL_UP[2], settle=0.5)
+                    continue
+                blank = 0
                 candidate = None
                 for prio, item_name in enumerate(preset):
-                    if item_name not in rows_map:
+                    row = next((r for r in rows_now if r.get("official") == item_name), None)
+                    if row is None:
                         continue
-                    st = rows_map[item_name].get("state")
+                    st = row.get("state")
                     if st == "green":
                         continue
-                    candidate = (prio, item_name, st)
+                    candidate = (prio, item_name, st, row)
                     break
                 if candidate is None:
-                    break
-                _prio, item_name, st = candidate
+                    sig = tuple((r.get("official") or r.get("norm"), r.get("y_row"), r.get("state"))
+                                for r in rows_now)
+                    if prev_sig is not None and sig == prev_sig:
+                        break
+                    prev_sig = sig
+                    self._af_swipe(CONTRACT_SCROLL_UP[0], CONTRACT_SCROLL_UP[1],
+                                   duration=CONTRACT_SCROLL_UP[2], settle=0.5)
+                    continue
+                _prio, item_name, st, row = candidate
                 if st == "dark":
                     ok = False
                     self._log("AutoFarm Contract 预设 %s：%s 点数不足（暗红），停止本轮购买，"
@@ -575,12 +558,8 @@ class AutoFarmScriptMixin:
                               % (item_name, st))
                     ok = False
                     break
-                row = self._af_contract_find_row(item_name)
-                if row is None:
-                    self._log("AutoFarm Contract 预设：%s 扫描后未再定位到行，重扫" % item_name)
-                    continue
                 per_row = 0
-                last_frame = self._grab_checked(0.25)
+                last_frame = frame
                 while total_clicks < 120 and per_row < 60:
                     if self._stop_flag.is_set() or self._round_invalid:
                         ok = False
@@ -656,6 +635,8 @@ class AutoFarmScriptMixin:
                     break
                 if per_row:
                     self._record_hits("AutoFarm", 1)
+                prev_sig = None
+                blank = 0
             if ok:
                 state["contract_preset"] = target
                 state["contract_preset_applied_at"] = time.time()
