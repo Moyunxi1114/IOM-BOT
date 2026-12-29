@@ -11,6 +11,7 @@ import numpy as np
 from ...game_json import DRONE_SUIT_NAMES, parse_game_number
 from ...statues import STAR_NAMES
 from ...vision import (
+    AUTO_BOMB_BUTTON_BOX, AUTO_BOMB_GREEN_MIN, AUTO_BOMB_RED_MIN,
     CONTRACT_AUTO_BOX, CONTRACT_AUTO_OFF_MAX, CONTRACT_AUTO_WHITE_MIN,
     CONTRACT_BUTTON_BOX_REL, CONTRACT_HIDE_BOX, CONTRACT_LIST_BOTTOM, CONTRACT_LIST_TOP,
     CONTRACT_MULT_POS, CONTRACT_OPTIONS_BTN_BOX, DRONE_SUIT_EQUIPPED_WHITE_MIN,
@@ -58,6 +59,15 @@ class FarmRecognizer(RecognizerBase):
         red = float(((r > 135) & (g < 70) & (b < 70)).mean())
         dark = float(((r > 55) & (r < 115) & (g < 45) & (b < 45)).mean())
         return green, red, dark
+
+    def read_auto_bomb_state(self, frame) -> str:
+        """Bomb 面板左上角 Stop/Auto 按钮：running(绿底 Stop) / stopped(红底 Auto) / unknown。"""
+        green, red, _dark = self._ratios(frame, AUTO_BOMB_BUTTON_BOX)
+        if green >= AUTO_BOMB_GREEN_MIN:
+            return "running"
+        if red >= AUTO_BOMB_RED_MIN:
+            return "stopped"
+        return "unknown"
 
     def _white_ratio(self, frame, base_box):
         if frame is None or frame.size == 0:

@@ -340,6 +340,15 @@ EVENT_UI_DIFF = 15.0
 EVENT_UI_HITS = 2
 
 # ---------------------------------------------------------------- AutoFarm / 观星 / Contract
+# AutoFarm 资源阶段末尾切换 Auto 炸弹（Bomb 面板实机测量，1080×1920）
+AUTO_BOMB_PANEL_TOGGLE = (945, 1605)
+AUTO_BOMB_PANEL_TEMPLATE = "FireAll"
+AUTO_BOMB_PANEL_THRESHOLD = 0.80
+AUTO_BOMB_BUTTON_POS = (145, 1292)
+AUTO_BOMB_BUTTON_BOX = (108, 1272, 182, 1314)  # UI 元素表 ROI [108,1272,74,42] -> x1,y1,x2,y2
+AUTO_BOMB_GREEN_MIN = 0.25
+AUTO_BOMB_RED_MIN = 0.25
+
 STATS_MENU_POS = (539, 1816)
 STATS_ENTRY_POS = (200, 1437)
 STATS_SCROLL_START = (300, 1450)

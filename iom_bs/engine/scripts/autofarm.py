@@ -10,13 +10,14 @@ import time
 
 from ... import diag
 from ...best_floor import recommend_for_target
-from ...config import AUTOFARM_MODES, AUTOFARM_STATE_PATH
+from ...config import AUTOFARM_MODES, AUTOFARM_STATE_PATH, BOMB_CELLS
 from ...game_json import DRONE_SUIT_NAMES, format_game_number, parse_game_number
 from ...stargazing import load_stargazing_data, read_stargazing_progress
 from ...statues import StatueStep, load_statue_costs, plan_remaining_steps
 from ...vision import (
-    CONTRACT_AUTO_POS, CONTRACT_ENTRY_POS, CONTRACT_MENU_POS,
-    CONTRACT_MULT_POS, CONTRACT_OPTIONS_POS, CONTRACT_SCROLL_UP,
+    AUTO_BOMB_BUTTON_POS, AUTO_BOMB_PANEL_TEMPLATE, AUTO_BOMB_PANEL_THRESHOLD,
+    AUTO_BOMB_PANEL_TOGGLE, CONTRACT_AUTO_POS, CONTRACT_ENTRY_POS,
+    CONTRACT_MENU_POS, CONTRACT_MULT_POS, CONTRACT_OPTIONS_POS, CONTRACT_SCROLL_UP,
 )
 from ..recognizers.stargazing import resolve_blackhole_slots
 
@@ -27,6 +28,11 @@ DRONE_TEMPLATE_INDICES = {
     "star": (1, 2, 5, 6, 10),
     "vein": (1, 4, 6, 7, 10),
 }
+AUTOFARM_FIXED_AUTO_BOMBS = {
+    "vein": "Veinmorpher (G)",
+    "star": "Veinmorpher (G)",
+}
+AUTO_BOMB_CELLS = {name: tuple(pos) for name, pos in BOMB_CELLS}
 
 PRESET_COMMON = (
     "Pickaxe Damage Per Contract Complete",
@@ -377,6 +383,101 @@ class AutoFarmScriptMixin:
         else:
             self._autofarm_blackhole(name, state)
         return self._finish_action(name, done)
+
+    # ---------- Auto 炸弹切换
+
+    def _af_auto_bomb_fail(self, frame, target: str, stage_label: str, reason: str):
+        shot = self._recognizer.save_shot(
+            frame, "AutoFarm auto bomb fail", force=True,
+            detail={"stage": stage_label, "target": target, "reason": reason})
+        self._log("AutoFarm %s 自动炸弹切换失败（目标 %s）：%s%s"
+                  % (stage_label, target, reason, diag.shot_suffix(shot)))
+
+    def _af_close_auto_bomb_panel(self, is_open) -> bool:
+        for _ in range(2):
+            self._af_click(AUTO_BOMB_PANEL_TOGGLE)
+            hit, _frame = self._poll_frame(lambda f: not is_open(f), 1.0)
+            if hit:
+                return True
+        return False
+
+    def _af_ensure_auto_bomb(self, target: str, stage_label: str) -> bool:
+        """资源阶段最后一步：打开 Bomb 面板，把左上角 Auto 切到目标炸弹并确认绿底 Stop。"""
+        pos = AUTO_BOMB_CELLS.get(target)
+        if pos is None:
+            self._log("AutoFarm %s 自动炸弹：未知炸弹 %s，跳过" % (stage_label, target))
+            return False
+        if self._stop_flag.is_set() or self._round_invalid:
+            return False
+        if not self._ensure_main("AutoFarm"):
+            self._log("AutoFarm %s 自动炸弹：不在主界面，跳过" % stage_label)
+            return False
+        tpl = self._template_for_match(AUTO_BOMB_PANEL_TEMPLATE)
+        if tpl is None:
+            self._log("AutoFarm %s 自动炸弹：缺少 %s 模板，跳过"
+                      % (stage_label, AUTO_BOMB_PANEL_TEMPLATE))
+            return False
+
+        def is_open(f):
+            return (f is not None
+                    and self._recognizer.panel_open(f, tpl, AUTO_BOMB_PANEL_THRESHOLD))
+
+        frame = self._grab_checked(0.2)
+        panel_open = is_open(frame)
+        if not panel_open:
+            before_fp = self._device.fingerprint(frame) if frame is not None else None
+            self._af_click(AUTO_BOMB_PANEL_TOGGLE)
+            hit, frame = self._poll_frame(is_open, 1.0)
+            if not hit:
+                if before_fp is not None and frame is not None:
+                    self._recovery.note_frozen(
+                        before_fp, self._device.fingerprint(frame), "打开自动炸弹面板")
+                self._af_auto_bomb_fail(frame, target, stage_label, "打不开炸弹面板")
+                return False
+            panel_open = True
+
+        last_frame = frame
+        try:
+            state = self._recognizer.read_auto_bomb_state(frame)
+            if state not in ("running", "stopped"):
+                self._af_auto_bomb_fail(
+                    frame, target, stage_label, "Stop/Auto 按钮状态未知（%s）" % state)
+                return False
+
+            def toggle_to(expect: str):
+                last = frame
+                for _ in range(2):
+                    self._af_click(AUTO_BOMB_BUTTON_POS)
+                    hit, last = self._poll_frame(
+                        lambda f: self._recognizer.read_auto_bomb_state(f) == expect, 1.2)
+                    if hit:
+                        return True, last
+                return False, last
+
+            self._af_click(pos)
+            if state == "running":
+                ok, last_frame = toggle_to("stopped")
+                if not ok:
+                    self._af_auto_bomb_fail(
+                        last_frame, target, stage_label, "点 Stop 后未变为红底 Auto")
+                    return False
+            ok, last_frame = toggle_to("running")
+            if not ok:
+                self._af_auto_bomb_fail(
+                    last_frame, target, stage_label, "点 Auto 后未变为绿底 Stop")
+                return False
+            if not self._af_close_auto_bomb_panel(is_open):
+                self._af_auto_bomb_fail(
+                    last_frame, target, stage_label, "切换成功但关闭炸弹面板失败")
+                return False
+            panel_open = False
+            self._log("AutoFarm %s 自动炸弹：已切到 %s（Auto 运行中）"
+                      % (stage_label, target))
+            return True
+        finally:
+            if panel_open and not self._stop_flag.is_set() and not self._round_invalid:
+                if not self._af_close_auto_bomb_panel(is_open):
+                    self._log("AutoFarm %s 自动炸弹：失败后炸弹面板未能关闭" % stage_label)
 
     # ---------- 无人机模板
 
@@ -857,6 +958,10 @@ class AutoFarmScriptMixin:
         drone_ok = self._af_apply_drone_template(stage)
         contract_ok = self._apply_contract_preset(stage, state)
         floor_ok = self._switch_floor(int(floor))
+        if floor_ok:
+            bomb = (rec.recommended_bomb if stage == "bar"
+                    else AUTOFARM_FIXED_AUTO_BOMBS.get(stage, ""))
+            self._af_ensure_auto_bomb(bomb, stage)
         if drone_ok and contract_ok and floor_ok:
             return True
         return bool(floor_ok)
@@ -895,6 +1000,7 @@ class AutoFarmScriptMixin:
         if config:
             drone_ok = self._af_apply_drone_template("star")
             contract_ok = self._apply_contract_preset("star", state)
+            self._af_ensure_auto_bomb(AUTOFARM_FIXED_AUTO_BOMBS["star"], "star")
             return bool((follow_ok or rot) and (drone_ok or contract_ok))
         return bool(follow_ok or rot)
 
@@ -979,6 +1085,7 @@ class AutoFarmScriptMixin:
             self._stargazing_exit()
         drone_ok = self._af_apply_drone_template("star")
         contract_ok = self._apply_contract_preset("star", state)
+        self._af_ensure_auto_bomb(AUTOFARM_FIXED_AUTO_BOMBS["star"], "star")
         if follow_ok or rot or drone_ok or contract_ok:
             self._record_hits(name, 1)
 
