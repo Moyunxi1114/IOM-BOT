@@ -1,13 +1,10 @@
 # -*- coding: utf-8 -*-
-"""诊断留痕（AI 排障）：统一现场三件套、动作/日志环形缓存、近 7 天诊断包导出。
+"""诊断留痕（AI 排障）：统一现场三件套与动作/日志环形缓存。
 
 设计口径：只有「对不上脚本预期」的失败才留痕；正常完成/冷却/业务跳过不写。
 - 现场三件套写在 logs\\card-shots\\YYYY-MM-DD\\：<HHMMSS>_<seq>_<slug>.jpg
   + 同名 .json（现场上下文）+ 有 marks 时同名 _draw.jpg（框+编号，编号对应 JSON）；
-- 动作环形缓存由 device.py 记录（最近 40 条），日志最近 60 行取 LogBus 独立缓存；
-- export_bundle() 把近 7 天的日志/现场打成 logs\\diag\\iom-diag-<时间戳>.zip（20MB 上限），
-  打包规则参考 ok-script ok/util/log_export.py：日志优先新到旧、图片原样不压缩、
-  超大文本只留尾部、先写 .part 再替换、manifest 记 included/truncated/skipped。
+- 动作环形缓存由 device.py 记录（最近 40 条），日志最近 60 行取 LogBus 独立缓存。
 """
 from __future__ import annotations
 
@@ -17,26 +14,14 @@ import os
 import re
 import threading
 import time
-import zipfile
-import zlib
 from collections import deque
 
 from . import APP_VERSION
-from .config import CARD_SHOT_DIR, FREEZE_DUMP_DIR, LOGS_DIR
+from .config import LOGS_DIR
 
 ACTION_MAX = 40
 LOG_RECENT_MAX = 60
-DIAG_KEEP_DAYS = 7
-DIAG_MAX_BYTES = 20 * 1024 * 1024
-DIAG_WINDOW_SECONDS = DIAG_KEEP_DAYS * 86400
-MANIFEST_NAME = "export_info.txt"
-MANIFEST_RESERVE = 16 * 1024
-MAX_LOG_READ_BYTES = 20 * 1024 * 1024
-COMPRESS_LEVEL = 6
-STORED_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
-_TEXT_SUFFIXES = {".txt", ".json", ".log"}
 _RUN_LOG_RE = re.compile(r"^run-\d{8}\.log$")
-_DIAG_ZIP_RE = re.compile(r"^iom-diag-\d{8}-\d{6}\.zip$")
 _BASE_W, _BASE_H = 1080.0, 1920.0
 
 _lock = threading.Lock()
@@ -234,212 +219,3 @@ def draw_marks(frame, marks):
         return out
     except Exception:
         return None
-
-
-# ---------------------------------------------------------------- 诊断包导出
-
-
-def _cleanup_diag_zips(out_dir: str, now_ts: float) -> None:
-    cutoff = now_ts - DIAG_KEEP_DAYS * 86400
-    try:
-        names = os.listdir(out_dir)
-    except OSError:
-        return
-    for name in names:
-        if not (_DIAG_ZIP_RE.match(name) or name.endswith(".zip.part")):
-            continue
-        path = os.path.join(out_dir, name)
-        try:
-            if os.path.isfile(path) and os.path.getmtime(path) < cutoff:
-                os.remove(path)
-        except OSError:
-            pass
-
-
-def _collect_recent(cutoff: float):
-    """按白名单收集近窗口内的文件，返回 (text_files, image_files, skipped_old)。"""
-    text_files, image_files = [], []
-    seen = set()
-    skipped_old = 0
-
-    def add(path: str, is_image: bool):
-        nonlocal skipped_old
-        try:
-            if not os.path.isfile(path):
-                return
-            real = os.path.realpath(path)
-            if real in seen:
-                return
-            seen.add(real)
-            mtime = os.path.getmtime(path)
-        except OSError:
-            return
-        if mtime < cutoff:
-            skipped_old += 1
-            return
-        rel = os.path.relpath(path, LOGS_DIR).replace(os.sep, "/")
-        item = (mtime, path, rel)
-        (image_files if is_image else text_files).append(item)
-
-    # logs 根：只收 run-YYYYMMDD.log 与 crash.log
-    try:
-        for name in os.listdir(LOGS_DIR):
-            if _RUN_LOG_RE.match(name) or name == "crash.log":
-                add(os.path.join(LOGS_DIR, name), False)
-    except OSError:
-        pass
-    # freeze-dump：txt/json 归文本，jpg/png 归图片
-    try:
-        for name in os.listdir(FREEZE_DUMP_DIR):
-            ext = os.path.splitext(name)[1].lower()
-            if ext in _TEXT_SUFFIXES:
-                add(os.path.join(FREEZE_DUMP_DIR, name), False)
-            elif ext in STORED_SUFFIXES:
-                add(os.path.join(FREEZE_DUMP_DIR, name), True)
-    except OSError:
-        pass
-    # card-shots：递归（日期目录），json 归文本，jpg/_draw.jpg 归图片
-    for dirpath, _dirnames, filenames in os.walk(CARD_SHOT_DIR):
-        for name in filenames:
-            ext = os.path.splitext(name)[1].lower()
-            if ext == ".json":
-                add(os.path.join(dirpath, name), False)
-            elif ext in STORED_SUFFIXES:
-                add(os.path.join(dirpath, name), True)
-    text_files.sort(key=lambda item: item[0], reverse=True)
-    image_files.sort(key=lambda item: item[0], reverse=True)
-    return text_files, image_files, skipped_old
-
-
-def _entry_overhead(arcname: str) -> int:
-    return 30 + 46 + 2 * len(arcname.encode("utf-8")) + 64
-
-
-def _deflated_size(data: bytes) -> int:
-    comp = zlib.compressobj(COMPRESS_LEVEL, zlib.DEFLATED, -15)
-    return len(comp.compress(data)) + len(comp.flush())
-
-
-def _read_tail(path: str, limit: int):
-    with open(path, "rb") as fp:
-        fp.seek(0, os.SEEK_END)
-        size = fp.tell()
-        start = max(0, size - limit)
-        fp.seek(start)
-        data = fp.read(size - start)
-    if start > 0:
-        nl = data.find(b"\n")
-        data = data[nl + 1:] if nl >= 0 else data
-    return data, start > 0
-
-
-def _fit_text(data: bytes, budget: int):
-    cut = False
-    for _attempt in range(8):
-        compressed = _deflated_size(data)
-        if compressed <= budget:
-            return data, cut
-        keep = int(len(data) * budget / compressed * 0.9)
-        if keep <= 0:
-            return None, cut
-        data = data[-keep:]
-        nl = data.find(b"\n")
-        if 0 <= nl < len(data) - 1:
-            data = data[nl + 1:]
-        cut = True
-    return None, cut
-
-
-def export_bundle(now=None, max_bytes: int = DIAG_MAX_BYTES,
-                  window_seconds: float = DIAG_WINDOW_SECONDS) -> dict:
-    """打包近 7 天日志/现场到 logs\\diag\\iom-diag-<stamp>.zip（20MB 上限）。"""
-    now_ts = time.time() if now is None else float(now)
-    out_dir = os.path.join(LOGS_DIR, "diag")
-    os.makedirs(out_dir, exist_ok=True)
-    _cleanup_diag_zips(out_dir, now_ts)
-    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now_ts))
-    zip_path = os.path.join(out_dir, "iom-diag-%s.zip" % stamp)
-    tmp_path = zip_path + ".part"
-    cutoff = now_ts - float(window_seconds)
-    text_files, image_files, skipped_old = _collect_recent(cutoff)
-    budget = int(max_bytes) - MANIFEST_RESERVE - 22
-    used = 0
-    included, truncated, skipped_too_large = [], [], []
-
-    try:
-        with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED,
-                             compresslevel=COMPRESS_LEVEL) as archive:
-            for _mtime, path, arcname in text_files:
-                remaining = budget - used - _entry_overhead(arcname)
-                if remaining <= 0:
-                    skipped_too_large.append(arcname)
-                    continue
-                try:
-                    data, cut = _read_tail(path, MAX_LOG_READ_BYTES)
-                except OSError:
-                    continue
-                data, fit_cut = _fit_text(data, remaining)
-                if data is None:
-                    skipped_too_large.append(arcname)
-                    continue
-                info = zipfile.ZipInfo.from_file(path, arcname)
-                info.compress_type = zipfile.ZIP_DEFLATED
-                archive.writestr(info, data, compresslevel=COMPRESS_LEVEL)
-                used += info.compress_size + _entry_overhead(arcname)
-                included.append(arcname)
-                if cut or fit_cut:
-                    truncated.append(arcname)
-            for _mtime, path, arcname in image_files:
-                try:
-                    size = os.path.getsize(path)
-                except OSError:
-                    continue
-                stored = os.path.splitext(path)[1].lower() in STORED_SUFFIXES
-                if used + size + _entry_overhead(arcname) > budget:
-                    skipped_too_large.append(arcname)
-                    continue
-                try:
-                    archive.write(path, arcname,
-                                  compress_type=(zipfile.ZIP_STORED if stored
-                                                 else zipfile.ZIP_DEFLATED))
-                except OSError:
-                    continue
-                used += archive.getinfo(arcname).compress_size + _entry_overhead(arcname)
-                included.append(arcname)
-            manifest = [
-                "IOM-BOT diagnostic bundle",
-                "app_version: %s" % APP_VERSION,
-                "exported: %s" % time.strftime("%Y-%m-%d %H:%M:%S",
-                                                time.localtime(now_ts)),
-                "window: files modified in the last %g hours"
-                % (float(window_seconds) / 3600.0),
-                "size limit: %d bytes" % int(max_bytes),
-                "included: %d" % len(included),
-                "older files left out: %d" % skipped_old,
-                "left out for size: %d" % len(skipped_too_large),
-            ]
-            if skipped_too_large:
-                manifest.append("skipped: " + ", ".join(skipped_too_large[:40]))
-            if truncated:
-                manifest.append("cut to newest lines: " + ", ".join(truncated))
-            manifest_data = ("\n".join(manifest) + "\n").encode("utf-8")
-            if len(manifest_data) > MANIFEST_RESERVE - 512:
-                manifest_data = manifest_data[:MANIFEST_RESERVE - 512]
-            archive.writestr(MANIFEST_NAME, manifest_data)
-        os.replace(tmp_path, zip_path)
-    finally:
-        if os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
-    rel = os.path.relpath(zip_path, os.path.dirname(LOGS_DIR)).replace(os.sep, "\\")
-    return {
-        "path": rel,
-        "abs_path": zip_path,
-        "included": len(included),
-        "truncated": truncated,
-        "skipped_too_large": skipped_too_large,
-        "skipped_old": skipped_old,
-        "size": os.path.getsize(zip_path),
-    }

@@ -767,17 +767,6 @@ def _write_ctl_result(reply: dict):
         pass
 
 
-def _export_diag_ctl() -> dict:
-    """离线导出近 7 天诊断包（不依赖已运行实例，直接读 logs 目录）。"""
-    try:
-        result = diag.export_bundle()
-        reply = {"ok": True}
-        reply.update(result)
-        return reply
-    except Exception as exc:
-        return {"ok": False, "error": "导出诊断包失败：%s" % exc, "code": 3}
-
-
 def _run_ctl(args: list) -> int:
     """命令行控制客户端：--ctl <命令...>；JSON 回包写 logs\\ctl-result.txt 与 stdout。"""
     if not args:
@@ -786,15 +775,6 @@ def _run_ctl(args: list) -> int:
         if sys.stdout is not None:
             print(encode_reply(reply))
         return 2
-    if args[0] == "export-diag":
-        reply = _export_diag_ctl()
-        _write_ctl_result(reply)
-        if sys.stdout is not None:
-            try:
-                print(encode_reply(reply))
-            except Exception:
-                pass
-        return 0 if reply.get("ok") else 1
     _core = QCoreApplication(sys.argv[:1])
     ok, raw = _send_control(args)
     if not ok:
