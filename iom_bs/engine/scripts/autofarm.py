@@ -847,10 +847,10 @@ class AutoFarmScriptMixin:
         follow_ok = False
         rot = None
         try:
-            ok, _frame = self._stargazing_ensure_hide_maxed()
-            if not ok:
-                self._log("AutoFarm 星星流程：隐藏满级星星开关处理失败，跳过")
+            if not self._stargazing_disable_hide_maxed():
+                self._log("AutoFarm 星星流程：关闭隐藏满级失败，跳过")
                 return False
+            self._af_scroll_stars_to_top()
             card, last = self._stargazing_locate_star_card(star_name)
             if card is None:
                 shot = self._recognizer.save_shot(last, "AutoFarm star locate fail", force=True)
@@ -910,6 +910,10 @@ class AutoFarmScriptMixin:
                       % (target_label, card.get("buy_state")))
             follow_ok = self._stargazing_follow_located_card(card, target_label)
             rot = self._stargazing_apply_wish(target_label, data)
+            if self._stargazing_disable_hide_maxed():
+                self._log("AutoFarm 观星：跟随完成，已取消隐藏满级")
+            else:
+                self._log("AutoFarm 观星：跟随完成，取消隐藏满级失败")
         finally:
             self._stargazing_exit()
         drone_ok = self._af_apply_drone_template("star")

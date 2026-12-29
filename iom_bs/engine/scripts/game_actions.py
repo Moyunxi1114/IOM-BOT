@@ -524,6 +524,20 @@ class GameActionsMixin:
             return False, self._grab_checked(0.25)
         return True, self._grab_checked(0.3)
 
+    def _stargazing_disable_hide_maxed(self) -> bool:
+        """Stars 页取消隐藏满级并复核未勾（已未勾时只收起菜单）。"""
+        res = self._af_read_star_hide_menu()
+        if res is None:
+            self._log("AutoFarm 星卡列表：取消隐藏满级失败（菜单或复选框不可读）")
+            return False
+        checked, _frame = res
+        if checked and not self._af_toggle_star_hide(False, menu_open=True):
+            self._af_close_star_hide_menu()
+            self._log("AutoFarm 星卡列表：取消隐藏满级失败（未复核到未勾）")
+            return False
+        self._af_close_star_hide_menu()
+        return True
+
     def _stargazing_locate_star_card(self, star_name: str, *,
                                       max_scrolls: int = 10):
         """Stars 页滚动定位目标星卡（返回 (card, frame)）。"""
@@ -609,8 +623,16 @@ class GameActionsMixin:
         if frame is None:
             return None
         if not self._recognizer.stargazing_wish_visible(frame):
-            self._log("AutoFarm Wish 入口当前不可见，跳过选列")
-            return None
+            hit, waited = self._poll_frame(
+                lambda f: self._recognizer.stargazing_wish_visible(f), 1.2)
+            if not hit or waited is None:
+                shot = self._recognizer.save_shot(
+                    waited if waited is not None else frame,
+                    "AutoFarm wish entry missing", force=True)
+                self._log("AutoFarm Wish 入口持续不可见（1.2s），跳过选列%s"
+                          % ((" ｜ 截图：" + shot) if shot else ""))
+                return None
+            frame = waited
         if not self._recognizer.wish_popup_open(frame):
             self._af_click(STARGAZING_WISH_POS, press_ms=140)
             hit, frame = self._poll_frame(
