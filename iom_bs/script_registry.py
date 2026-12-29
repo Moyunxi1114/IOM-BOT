@@ -117,6 +117,8 @@ SCRIPT_SPECS = (
 
 # 非脚本归属的共用截图目录排除前缀
 TOOL_SHOT_PREFIXES = ("relics",)
+# 引擎/自愈现场图前缀（不走 Card 提示框右栏）
+SYSTEM_SHOT_PREFIXES = ("engine_", "recovery_")
 
 ITEM_NAMES = [spec.name for spec in SCRIPT_SPECS]
 MAIN_ONLY_ITEMS = {spec.name for spec in SCRIPT_SPECS if spec.branch == "main"}
@@ -130,7 +132,7 @@ PARAM_SCRIPTS = tuple(spec.name for spec in SCRIPT_SPECS
                       if spec.has_param_dialog)
 NON_PROMPT_SHOT_PREFIXES = tuple(
     prefix for spec in SCRIPT_SPECS for prefix in spec.non_prompt_shot_prefixes
-) + TOOL_SHOT_PREFIXES
+) + TOOL_SHOT_PREFIXES + SYSTEM_SHOT_PREFIXES
 
 
 def _check_prefix(prefix, owner, owners, issues):
@@ -190,4 +192,6 @@ def script_spec_issues(specs=None) -> list[str]:
             _check_prefix(prefix, spec.name, prefix_owners, issues)
     for prefix in TOOL_SHOT_PREFIXES:
         _check_prefix(prefix, "工具", prefix_owners, issues)
+    for prefix in SYSTEM_SHOT_PREFIXES:
+        _check_prefix(prefix, "系统", prefix_owners, issues)
     return issues

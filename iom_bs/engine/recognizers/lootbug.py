@@ -7,6 +7,7 @@ import time
 
 import cv2
 
+from ... import diag
 from ...vision import find_all
 from .card import CardRecognizer
 from .drone import DroneRecognizer
@@ -86,9 +87,11 @@ class LootbugRecognizer(CardRecognizer, DroneRecognizer):
             value = self._lootbug_counter_value(frame)
         if value is None:
             shot = self.save_shot(
-                frame, "Lootbug counter fail", force=True)
-            self._io.log("Lootbug 计数识别失败，按原位 (%d, %d) 点击 ｜ 截图：%s"
-                      % (int(anchor[0]), int(anchor[1]), shot or "（未保存）"))
+                frame, "Lootbug counter fail", force=True,
+                detail={"threshold": threshold, "anchor": [int(anchor[0]), int(anchor[1])]})
+            self._io.log("Lootbug 计数识别失败，按原位 (%d, %d) 点击%s"
+                      % (int(anchor[0]), int(anchor[1]),
+                         diag.shot_suffix(shot)))
             return False
         if value <= threshold:
             self._io.log("Lootbug 计数 %d ≤ 阈值 %d，按原位 (%d, %d) 点击"

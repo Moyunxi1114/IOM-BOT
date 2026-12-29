@@ -7,6 +7,7 @@ import time
 import cv2
 import numpy as np
 
+from ... import diag
 from ...vision import crop_region, match_one
 
 
@@ -18,6 +19,7 @@ class SequenceScriptMixin:
         self._lootbug_prepare(name, item, frame)
         t0 = time.monotonic()
         self._step_fail = ""
+        self._last_seq_step = {}
         if name == "Obelisk":
             self._obelisk_dyn_fight = None
         ok = self._run_sequence(name, item, templates, (cx, cy))
@@ -37,9 +39,22 @@ class SequenceScriptMixin:
                           % (name, len(item.get("sequence") or []), cost))
         elif not self._stop_flag.is_set():
             self._note_skip(name, self._step_fail or "步骤失败")
-            self._log("%s 本轮跳过%s"
+            shot = None
+            if self._step_fail != "Attack 不亮（冷却中）":
+                try:
+                    scene_frame = self._grab_checked(0.2)
+                except Exception:
+                    scene_frame = None
+                if scene_frame is None:
+                    scene_frame = frame
+                shot = self._recognizer.save_shot(
+                    scene_frame, "engine_sequence_fail", force=True,
+                    detail={"script": name, "step_fail": self._step_fail,
+                            "step": getattr(self, "_last_seq_step", {})})
+            self._log("%s 本轮跳过%s%s"
                       % (name, ("：" + self._step_fail)
-                         if self._step_fail else ""))
+                         if self._step_fail else "",
+                         diag.shot_suffix(shot)))
         return self._finish_action(name, done)
 
     def _run_sequence(self, name, item, templates, trigger_point):
@@ -67,6 +82,8 @@ class SequenceScriptMixin:
         self._early_claimed = False
         self._log("%s 开始流程（共 %d 步）" % (name, len(steps)))
         for index, step in enumerate(steps, 1):
+            self._last_seq_step = {"index": index, "total": len(steps),
+                                   "label": self._step_label(step)}
             self._state_update(step_index=index,
                                step_label=self._step_label(step))
             if self._stop_flag.is_set():

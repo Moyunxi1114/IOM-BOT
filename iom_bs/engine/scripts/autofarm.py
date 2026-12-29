@@ -8,6 +8,7 @@ import os
 import re
 import time
 
+from ... import diag
 from ...best_floor import recommend_for_target
 from ...config import AUTOFARM_MODES, AUTOFARM_STATE_PATH
 from ...game_json import DRONE_SUIT_NAMES, format_game_number, parse_game_number
@@ -554,8 +555,13 @@ class AutoFarmScriptMixin:
                               "不写入 Contract 预设记录" % (target, item_name))
                     break
                 if st != "red":
-                    self._log("AutoFarm Contract 预设：%s 按钮态未知（%s），本轮停止不写记录"
-                              % (item_name, st))
+                    shot = self._recognizer.save_shot(
+                        frame, "AutoFarm contract unknown", force=True,
+                        detail={"target": target, "item": item_name, "state": st},
+                        marks=[{"pt": [930, int(row.get("y_row") or 0)],
+                                "label": item_name}])
+                    self._log("AutoFarm Contract 预设：%s 按钮态未知（%s），本轮停止不写记录%s"
+                              % (item_name, st, diag.shot_suffix(shot)))
                     ok = False
                     break
                 per_row = 0
@@ -582,8 +588,14 @@ class AutoFarmScriptMixin:
                                   "不写入 Contract 预设记录" % (target, item_name))
                         break
                     if cst != "red":
-                        self._log("AutoFarm Contract 预设：%s 按钮态未知（%s），本轮停止不写记录"
-                                  % (item_name, cst))
+                        shot = self._recognizer.save_shot(
+                            last_frame, "AutoFarm contract unknown", force=True,
+                            detail={"target": target, "item": item_name,
+                                    "state": cst},
+                            marks=[{"pt": [930, int(cur.get("y_row") or 0)],
+                                    "label": item_name}])
+                        self._log("AutoFarm Contract 预设：%s 按钮态未知（%s），本轮停止不写记录%s"
+                                  % (item_name, cst, diag.shot_suffix(shot)))
                         ok = False
                         break
                     y_row = int(cur["y_row"])
@@ -610,8 +622,13 @@ class AutoFarmScriptMixin:
                     hit, last_frame = self._poll_frame(_row_changed, 1.5)
                     if not hit:
                         ok = False
-                        self._log("AutoFarm Contract 预设：%s 点击购买后行刷新超时，停止本轮不写记录"
-                                  % item_name)
+                        shot = self._recognizer.save_shot(
+                            last_frame, "AutoFarm contract refresh timeout", force=True,
+                            detail={"target": target, "item": item_name,
+                                    "y_row": y_row},
+                            marks=[{"pt": [930, y_row], "label": item_name}])
+                        self._log("AutoFarm Contract 预设：%s 点击购买后行刷新超时，停止本轮不写记录%s"
+                                  % (item_name, diag.shot_suffix(shot)))
                         break
                     kind = hit[0]
                     if kind == "green":
@@ -623,14 +640,24 @@ class AutoFarmScriptMixin:
                         break
                     if kind != "red":
                         ok = False
-                        self._log("AutoFarm Contract 预设：%s 点击购买后按钮态未知，本轮停止不写记录"
-                                  % item_name)
+                        shot = self._recognizer.save_shot(
+                            last_frame, "AutoFarm contract unknown", force=True,
+                            detail={"target": target, "item": item_name,
+                                    "state": kind, "after_click": True},
+                            marks=[{"pt": [930, y_row], "label": item_name}])
+                        self._log("AutoFarm Contract 预设：%s 点击购买后按钮态未知，本轮停止不写记录%s"
+                                  % (item_name, diag.shot_suffix(shot)))
                         break
                     # kind == "red"：行已刷新且仍亮红，继续下一级单次购买
                 if not ok:
                     break
                 if total_clicks >= 120:
-                    self._log("AutoFarm Contract 预设：点击次数达到安全上限 120，停止本轮")
+                    shot = self._recognizer.save_shot(
+                        last_frame, "AutoFarm contract click limit", force=True,
+                        detail={"target": target, "total_clicks": total_clicks,
+                                "per_row": per_row})
+                    self._log("AutoFarm Contract 预设：点击次数达到安全上限 120，停止本轮%s"
+                              % diag.shot_suffix(shot))
                     ok = False
                     break
                 if per_row:
@@ -666,7 +693,7 @@ class AutoFarmScriptMixin:
                     if fs != "off":
                         shot = self._recognizer.save_shot(final, "AutoFarm auto complete off fail", force=True)
                         self._log("AutoFarm Contract 预设：Auto Complete 未能复核为未勾选%s"
-                                  % ((" ｜ 截图：" + shot) if shot else ""))
+                                  % diag.shot_suffix(shot))
                     else:
                         self._log("AutoFarm Contract 预设：Auto Complete 已取消勾选并复核")
                 self._back_to_main(quiet=True)
@@ -855,9 +882,11 @@ class AutoFarmScriptMixin:
                 return False
             card, last = self._stargazing_locate_star_card(star_name)
             if card is None:
-                shot = self._recognizer.save_shot(last, "AutoFarm star locate fail", force=True)
+                shot = self._recognizer.save_shot(
+                    last, "AutoFarm star locate fail", force=True,
+                    detail={"star": star_name})
                 self._log("AutoFarm 星星流程：未定位到星卡 %s%s"
-                          % (star_name, (" ｜ 截图：" + shot) if shot else ""))
+                          % (star_name, diag.shot_suffix(shot)))
                 return False
             follow_ok = self._stargazing_follow_located_card(card, star_name)
             rot = self._stargazing_apply_wish(star_name, data)

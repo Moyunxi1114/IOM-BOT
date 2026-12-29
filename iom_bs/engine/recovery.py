@@ -11,6 +11,7 @@ import time
 
 import cv2
 
+from .. import diag
 from ..config import FREEZE_DUMP_DIR
 from ..contracts import DeviceIO, ViewportPort
 from ..device import (
@@ -36,9 +37,11 @@ class Recovery:
         self._shot_fail = 0
         self._in_recover = False
         self._freeze_hits = 0
+        self._freeze_where = ""
 
     def reset_freeze(self):
         self._freeze_hits = 0
+        self._freeze_where = ""
 
     # ---------- 截屏失败阶梯 ----------
     def grab_checked(self, retry_wait=0.0):
@@ -157,8 +160,25 @@ class Recovery:
             return
         self._freeze_hits += 1
         if where:
-            self._io.log("画面在「%s」后没有变化（%d/%d）"
-                         % (where, self._freeze_hits, FREEZE_HITS))
+            self._freeze_where = where
+            shot = None
+            if self._freeze_hits < FREEZE_HITS:
+                save = getattr(self._io, "save_scene", None)
+                if callable(save):
+                    try:
+                        frame = self._device.raw_screenshot()
+                    except Exception:
+                        frame = None
+                    try:
+                        shot = save("recovery_screen_frozen", frame,
+                                    detail={"where": where,
+                                            "hits": self._freeze_hits,
+                                            "max_hits": FREEZE_HITS})
+                    except Exception:
+                        shot = None
+            self._io.log("画面在「%s」后没有变化（%d/%d）%s"
+                         % (where, self._freeze_hits, FREEZE_HITS,
+                            diag.shot_suffix(shot)))
         if self._freeze_hits >= FREEZE_HITS:
             self.recover_frozen()
 
@@ -208,6 +228,19 @@ class Recovery:
             with open(os.path.join(dump_dir, stamp + ".txt"), "w", encoding="utf-8") as f:
                 f.write("\n".join(parts))
             saved.append(stamp + ".txt")
+            try:
+                ctx_fn = getattr(self._io, "diag_context", None)
+                ctx = ctx_fn() if callable(ctx_fn) else {}
+                scene = diag.build_scene(
+                    "freeze_dump", frame=frame, image=stamp + ".jpg",
+                    detail={"where": self._freeze_where,
+                            "freeze_hits": FREEZE_HITS,
+                            "files": [stamp + ".jpg", stamp + ".txt"]},
+                    ctx=ctx)
+                diag.dump_json(os.path.join(dump_dir, stamp + ".json"), scene)
+                saved.append(stamp + ".json")
+            except Exception:
+                pass
             self._io.log("卡死现场已保存：%s" % "、".join(saved))
         except Exception as exc:
             self._io.log("卡死现场保存失败：%s" % exc)

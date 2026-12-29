@@ -10,6 +10,7 @@ import time
 import cv2
 import numpy as np
 
+from ... import diag
 from ...config import BASE_DIR
 from ...contracts import RecognitionIO, ViewportPort
 
@@ -30,7 +31,7 @@ CARD_CLICK_Y = 1010                      # 固定点击点：最上面提示框�
 CARD_OCR_REGION = (0, 780, 560, 1040)  # 基准 1080×1920：x, y, w, h
 CARD_READ_TRIES = 3                      # 同一提示框最多重读几次（每次重截一帧）
 CARD_READ_WAIT = 0.35                    # 重读前等新帧的时间（秒）
-CARD_SHOT_MAX_FILES = 2000               # 识别截图最多留这么多张，超出从最旧的开始删
+CARD_SHOT_MAX_FILES = 2000               # 识别截图最多留这么多组（jpg+json+可选 _draw.jpg 算一组），超出从最旧组删
 CARD_TEXT_LEFT = 30                      # 提示框文字左边界（基准 1080×1920），防止块 bbox 切掉句首
 CARD_TEXT_RIGHT = 480                    # 提示框文字右边界（基准 1080×1920），防止块 bbox 切掉后半句
 CARD_TOP_BAND = (880, 1140)              # 最上面提示框文字的 y 范围（基准 1080×1920），挡下方 UI 噪声
@@ -56,6 +57,17 @@ LOOTBUG_COUNTER_NUM_W = 86
 LOOTBUG_COUNTER_REGION = (0, 627, 274, 761)
 LOOTBUG_DEFAULT_DRIFT_THRESHOLD = 150
 LOOTBUG_DIGIT_MIN_SCORE = 0.70
+
+
+def _shot_group_stem(path: str) -> str:
+    """三件套归组：x.jpg / x.json / x_draw.jpg 同属一组，返回主图基名（无扩展名）。"""
+    low = path.lower()
+    if low.endswith("_draw.jpg"):
+        return path[:-9]
+    base, ext = os.path.splitext(path)
+    if ext.lower() in (".jpg", ".jpeg", ".png", ".json"):
+        return base
+    return path
 
 
 class RecognizerBase:
@@ -249,7 +261,7 @@ class RecognizerBase:
                 yield day_dir, fn, os.path.join(day_dir, fn)
 
     def _card_shot_cleanup(self):
-        """第一次存图前清一次：删超过保留天数的，再把总数压到上限。"""
+        """第一次存图前清一次：删超过保留天数的，再把组数压到上限（一组三件套一起删）。"""
         if getattr(self, "_card_shot_cleaned", False):
             return
         self._card_shot_cleaned = True
@@ -257,7 +269,7 @@ class RecognizerBase:
         if not root or not os.path.isdir(root):
             return
         cutoff = time.time() - max(1, getattr(self, "_card_shot_keep_days", 7)) * 86400
-        keep = []
+        groups = {}
         try:
             for _day_dir, _fn, p in self._card_shot_files():
                 try:
@@ -269,8 +281,8 @@ class RecognizerBase:
                         os.remove(p)
                     except OSError:
                         pass
-                else:
-                    keep.append((mtime, p))
+                    continue
+                groups.setdefault(_shot_group_stem(p), []).append((mtime, p))
             for day in os.listdir(root):
                 day_dir = os.path.join(root, day)
                 try:
@@ -278,23 +290,45 @@ class RecognizerBase:
                         os.rmdir(day_dir)
                 except OSError:
                     pass
-            excess = len(keep) - CARD_SHOT_MAX_FILES
+            excess = len(groups) - CARD_SHOT_MAX_FILES
             if excess > 0:
-                keep.sort()
-                for _, p in keep[:excess]:
-                    try:
-                        os.remove(p)
-                    except OSError:
-                        pass
+                ordered = sorted(groups.values(),
+                                 key=lambda items: max(mt for mt, _ in items))
+                for items in ordered[:excess]:
+                    for _mt, p in items:
+                        try:
+                            os.remove(p)
+                        except OSError:
+                            pass
         except Exception:
             pass
 
-    def save_shot(self, frame, label, force=False):
+    def _save_scene(self, day_dir, fn, rel, frame, label, detail=None, marks=None):
+        """给强制留图补同名 .json 现场（有 marks 时再画 _draw.jpg）；失败只忽略。"""
+        try:
+            stem = os.path.splitext(fn)[0]
+            ctx_fn = getattr(self._io, "diag_context", None)
+            ctx = ctx_fn() if callable(ctx_fn) else {}
+            scene = diag.build_scene(label, frame=frame, image=rel,
+                                     detail=detail, ctx=ctx, marks=marks)
+            diag.dump_json(os.path.join(day_dir, stem + ".json"), scene)
+            if marks:
+                drawn = diag.draw_marks(frame, marks)
+                if drawn is not None:
+                    ok, buf = cv2.imencode(".jpg", drawn, [cv2.IMWRITE_JPEG_QUALITY, 82])
+                    if ok:
+                        with open(os.path.join(day_dir, stem + "_draw.jpg"), "wb") as f:
+                            f.write(buf.tobytes())
+        except Exception:
+            pass
+
+    def save_shot(self, frame, label, force=False, detail=None, marks=None):
         """把这次 OCR 用的同一帧原样存成 JPG，方便挂机回来核对识别问题。
 
         不再在图上画绿框：框线会压住提示框文字，后期拿截图反查/修正时看不清原字。
         返回相对路径 "日期/文件名.jpg"（没存成返回 None），未识别时写进日志方便定位。
-        force=True 时即使关了「识别截图」开关也照样存（未识别的那张必须留）。
+        force=True 时即使关了「识别截图」开关也照样存（未识别的那张必须留），
+        并自动写同名 .json 现场（detail/marks 由调用点补，有 marks 时再写 _draw.jpg）。
         """
         if (not force and not getattr(self, "_card_shot", True)) or frame is None or frame.size == 0:
             return None
@@ -316,7 +350,10 @@ class RecognizerBase:
             if ok:
                 with open(os.path.join(day_dir, fn), "wb") as f:
                     f.write(buf.tobytes())
-                return "%s/%s" % (day, fn)
+                rel = "%s/%s" % (day, fn)
+                if force:
+                    self._save_scene(day_dir, fn, rel, frame, label, detail, marks)
+                return rel
         except Exception as exc:
             if not getattr(self, "_card_shot_warned", False):
                 self._io.log("识别截图暂存失败：%s" % exc)

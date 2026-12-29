@@ -14,6 +14,7 @@ import time
 import traceback
 from functools import partial
 
+from .. import diag
 from ..codes import format_clock, load_codes_state
 from ..config import (
     CARD_SHOT_DIR, CODES_INTERVAL_MAX_HOURS, CODES_ITEM,
@@ -317,6 +318,61 @@ class Engine(
             self._callbacks.on_log(text, self._item_tag(text))
         except Exception:
             pass
+
+    def diag_context(self) -> dict:
+        """现场 JSON 用的当前状态快照（只读小标量，失败返回已取到的部分）。"""
+        ctx = {}
+        try:
+            st = self._state
+            for key in ("phase", "last_error", "rounds_completed", "round_display",
+                        "round_pending", "current_name", "current_branch",
+                        "step_index", "step_total", "step_label",
+                        "round_done", "round_total", "gift_total", "adb_serial"):
+                ctx[key] = st.get(key)
+            ctx["paused"] = bool(self.paused)
+            name = str(ctx.get("current_name") or "")
+            with self._lock:
+                items = self._cfg.get("items") or {}
+                ctx["enabled"] = [n for n in ITEM_NAMES
+                                  if isinstance(items.get(n), dict)
+                                  and items[n].get("enabled")]
+                item_cfg = copy.deepcopy(items.get(name) or {})
+            if item_cfg:
+                ctx["item_config"] = item_cfg
+            dev = self._device
+            if dev is not None:
+                try:
+                    ctx["device_serial"] = dev.serial
+                    ctx["device_size"] = list(dev.device_size)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        return ctx
+
+    def save_scene(self, label, frame=None, detail=None, marks=None):
+        """强制留一份现场（原图+JSON+标注图；截不到图时只写 JSON），返回相对 card-shots 路径。"""
+        if frame is None:
+            try:
+                frame = self._grab_checked(0.2)
+            except Exception:
+                frame = None
+        if frame is None and self._device is not None:
+            try:
+                frame = self._device.raw_screenshot()
+            except Exception:
+                frame = None
+        if frame is None:
+            try:
+                return diag.write_bare_scene(CARD_SHOT_DIR, label, detail=detail,
+                                             ctx=self.diag_context(), marks=marks)
+            except Exception:
+                return None
+        try:
+            return self._recognizer.save_shot(frame, label, force=True,
+                                              detail=detail, marks=marks)
+        except Exception:
+            return None
 
     def _hit(self, name, total):
         """命中计数回调；回调异常不打断引擎。"""
@@ -816,8 +872,11 @@ class Engine(
                 if note_frozen:
                     self._recovery.note_frozen(before_fp, after_fp, "点返回按钮")
                 before_fp = after_fp
-        self._log("没能退回主界面（最后看到的是 %s）"
-                  % (self._page_state() or "取不到画面"))
+        state_now = self._page_state()
+        shot = self.save_scene("engine_back_to_main_fail",
+                               detail={"tries": tries, "last_state": state_now})
+        self._log("没能退回主界面（最后看到的是 %s）%s"
+                  % (state_now or "取不到画面", diag.shot_suffix(shot)))
         return False
 
     _STATE_CN = {"main": "主界面", "event": "活动页", "other": "其它页面"}
@@ -1393,12 +1452,15 @@ class Engine(
 
         # 游戏被从外面拉回过：本轮作废，回到队列头重新来
         if self._round_invalid:
+            shot = self.save_scene("engine_game_pulled_back",
+                                   detail={"reason": "round_invalid"})
             self._round_invalid = False
             state.done.clear()
             self._set_current(None, None)
             self._begin_main_round(state)
             state.last_main_check = 0.0
-            self._log("检测到游戏被拉回，本轮重新开始（从第一个勾选的脚本起）")
+            self._log("检测到游戏被拉回，本轮重新开始（从第一个勾选的脚本起）%s"
+                      % diag.shot_suffix(shot))
             return True, None
 
         # 每轮开头确认真的在主界面：上一轮空档跑活动脚本后若没退出来，
@@ -1483,13 +1545,20 @@ class Engine(
 
     def _handle_run_error(self, exc):
         err = " ".join(("%s: %s" % (type(exc).__name__, exc)).split())[:160]
+        tb_text = traceback.format_exc()
+        shot = ""
+        try:
+            shot = self.save_scene("engine_run_error",
+                                   detail={"error": err, "traceback": tb_text})
+        except Exception:
+            shot = ""
         self._cur_name = None
         self._clear_gap(phase="error", last_error=err or "未知异常",
                         round_display=None, round_pending=False,
                         current_name="", current_branch="",
                         step_index=0, step_total=0, step_label="",
                         round_done=0, round_total=0)
-        self._log("引擎异常，已退出：\n" + traceback.format_exc())
+        self._log("引擎异常，已退出：%s\n%s" % (diag.shot_suffix(shot), tb_text))
         self._fire_done()
 
     def run(self):

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from . import diag
 from .config import TEMPLATE_DIR
 from .contracts import DeviceIO, DeviceOptions, ViewportPort
 from .vision import imread_unicode, match_one
@@ -209,6 +210,7 @@ class Device:
         if self._io.is_stopped():
             return
         self._input.swipe(x, y, x, y, max(0.3, float(seconds)))
+        diag.record_action("long_press", int(x), int(y), round(float(seconds), 2))
 
     def prepare_adb(self):
         """构造 ADB 输入对象并检查 adb 可执行文件；真正连接由 connect_adb 做。"""
@@ -228,10 +230,14 @@ class Device:
         return np.ascontiguousarray(frame)
 
     def tap_raw(self, x, y, press_ms=None):
-        return self._input.tap(x, y, press_ms=press_ms)
+        ok = self._input.tap(x, y, press_ms=press_ms)
+        diag.record_action("tap_raw", int(x), int(y), press_ms=press_ms, ok=bool(ok))
+        return ok
 
     def tap_batch(self, points, press_ms=100, gap=0.10):
-        return self._input.tap_batch(points, press_ms=press_ms, gap=gap)
+        ok = self._input.tap_batch(points, press_ms=press_ms, gap=gap)
+        diag.record_action("tap_batch", len(points), press_ms=press_ms, ok=bool(ok))
+        return ok
 
     def click(self, x, y, press_ms=None):
         if self._io.is_stopped():
@@ -240,12 +246,14 @@ class Device:
         if self._io.is_stopped():
             return False
         ok = self._input.tap(x, y, press_ms=press_ms)
+        diag.record_action("click", int(x), int(y), press_ms=press_ms, ok=bool(ok))
         if not ok:
             self._io.log("点击 (%d, %d) 下发失败（ADB 未确认）" % (int(x), int(y)))
         return bool(ok)
 
     def tap_n(self, x, y, times=2, gap=0.45):
         """游戏会吞掉瞬时单击，同一个点按两下才稳。"""
+        done = 0
         for _ in range(max(1, int(times))):
             if self._io.is_stopped():
                 return
@@ -253,11 +261,15 @@ class Device:
             if self._io.is_stopped():
                 return
             self._input.tap(x, y)
+            done += 1
             self._io.sleep(gap)
+        diag.record_action("tap_n", int(x), int(y), times=done)
 
     def drag(self, start, end, duration=0.35):
         self._io.wait_resume()
         self._input.swipe(start[0], start[1], end[0], end[1], duration)
+        diag.record_action("drag", [int(start[0]), int(start[1])],
+                           [int(end[0]), int(end[1])], duration=duration)
 
     # ---------- 前台 / 进程 ----------
     def _current_focus(self):

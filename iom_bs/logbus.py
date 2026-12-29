@@ -165,6 +165,8 @@ def item_from_text(text):
 
 # 历史日志保留天数（含今天共 7 个自然日）
 LOG_KEEP_DAYS = 7
+# 现场 JSON 里附带的最近日志行数（与 diag.LOG_RECENT_MAX 同口径）
+RECENT_LOG_MAX = 60
 _LOG_FILE_RE = re.compile(r"run-(\d{8})\.log")
 
 
@@ -202,6 +204,7 @@ class LogBus:
         self.log_dir = log_dir
         self._lock = threading.Lock()
         self._queue: deque[LogEntry] = deque()
+        self._recent: deque[str] = deque(maxlen=RECENT_LOG_MAX)
         self._log_file = ""
         self._log_fp = None
         try:
@@ -271,8 +274,14 @@ class LogBus:
                 self._log_fp.flush()
             except Exception:
                 pass
+        self._recent.append(line)
         self._queue.append(LogEntry(stamp=stamp, text=text, item=item, tag=tag,
                                     category=category, line=line, kind=kind))
+
+    def recent_lines(self, n: int = RECENT_LOG_MAX) -> list[str]:
+        """最近 n 行完整日志行（含时间戳）；独立于会被界面 drain 清空的队列。"""
+        with self._lock:
+            return list(self._recent)[-max(1, int(n)):]
 
     def drain(self) -> list[LogEntry]:
         """取走并清空当前待消费的日志（界面线程调用）。"""

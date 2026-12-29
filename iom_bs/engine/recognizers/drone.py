@@ -9,6 +9,7 @@ import time
 import cv2
 import numpy as np
 
+from ... import diag
 from ...vision import match_one, crop_region, load_lootbug_counter_digits
 from .base import RecognizerBase, LOOTBUG_COUNTER_MIN_SCORE, LOOTBUG_COUNTER_NUM_H, LOOTBUG_COUNTER_NUM_W, LOOTBUG_COUNTER_REGION, LOOTBUG_DIGIT_MIN_SCORE
 
@@ -33,7 +34,13 @@ class DroneRecognizer(RecognizerBase):
                         [max(0.01, sy)], counter_region)
         if hit is None:
             if not getattr(self, "_lootbug_icon_miss_warned", False):
-                self._io.log("Lootbug 计数图标未找到（蓝框内没有匹配到）")
+                shot = self.save_shot(
+                    frame, "Lootbug counter icon miss", force=True,
+                    detail={"region": [round(v, 1) for v in counter_region],
+                            "score": LOOTBUG_COUNTER_MIN_SCORE},
+                    marks=[{"rect": list(LOOTBUG_COUNTER_REGION), "label": "blue box"}])
+                self._io.log("Lootbug 计数图标未找到（蓝框内没有匹配到）%s"
+                             % diag.shot_suffix(shot))
                 self._lootbug_icon_miss_warned = True
             return None
         _, (cx, cy) = hit
@@ -65,7 +72,14 @@ class DroneRecognizer(RecognizerBase):
                 boxes.append((bx, by, bw, bh, c))
         if not boxes:
             if not getattr(self, "_lootbug_digit_miss_warned", False):
-                self._io.log("Lootbug 计数数字区域没有白色数字")
+                shot = self.save_shot(
+                    frame, "Lootbug counter digits miss", force=True,
+                    detail={"crop": [x0, y0, x1, y1]},
+                    marks=[{"rect": [round(x0 / sx), round(y0 / sy),
+                                     round((x1 - x0) / sx), round((y1 - y0) / sy)],
+                            "label": "digits"}])
+                self._io.log("Lootbug 计数数字区域没有白色数字%s"
+                             % diag.shot_suffix(shot))
                 self._lootbug_digit_miss_warned = True
             return None
         boxes.sort(key=lambda box: box[0])
@@ -84,11 +98,24 @@ class DroneRecognizer(RecognizerBase):
         glyph_value = self._lootbug_counter_glyphs(mask, boxes, sx, sy)
         if ocr_value is not None:
             if glyph_value is not None and glyph_value != ocr_value:
-                self._io.log("Lootbug 计数 OCR=%d 与字模=%d 不一致，采用 OCR"
-                             % (ocr_value, glyph_value))
+                mark = [{"rect": [round(x0 / sx), round(y0 / sy),
+                                  round((x1 - x0) / sx), round((y1 - y0) / sy)],
+                         "label": "counter"}]
+                shot = self.save_shot(
+                    frame, "Lootbug counter mismatch", force=True,
+                    detail={"ocr": ocr_value, "glyph": glyph_value}, marks=mark)
+                self._io.log("Lootbug 计数 OCR=%d 与字模=%d 不一致，采用 OCR%s"
+                             % (ocr_value, glyph_value, diag.shot_suffix(shot)))
             return ocr_value
         if glyph_value is not None:
-            self._io.log("Lootbug 计数 OCR 未读出，回退字模：%d" % glyph_value)
+            mark = [{"rect": [round(x0 / sx), round(y0 / sy),
+                              round((x1 - x0) / sx), round((y1 - y0) / sy)],
+                     "label": "counter"}]
+            shot = self.save_shot(
+                frame, "Lootbug counter ocr fallback", force=True,
+                detail={"glyph": glyph_value}, marks=mark)
+            self._io.log("Lootbug 计数 OCR 未读出，回退字模：%d%s"
+                         % (glyph_value, diag.shot_suffix(shot)))
             return glyph_value
         return None
 
@@ -304,8 +331,13 @@ class DroneRecognizer(RecognizerBase):
             text = self._read_drone_time(frame, slot.get("label"))
             pos = slot.get("pos")
             if not self._time_need_refill(text, max_hours):
-                self._io.log("%s 第 %d 步：第 %d 架剩余 %s，不用补"
-                          % (name, index, i, text or "?"))
+                shot = None
+                if not text:
+                    shot = self.save_shot(
+                        frame, "Drone fuel unread", force=True,
+                        detail={"slot": i, "label": slot.get("label"), "pos": pos})
+                self._io.log("%s 第 %d 步：第 %d 架剩余 %s，不用补%s"
+                          % (name, index, i, text or "?", diag.shot_suffix(shot)))
                 continue
             if not pos:
                 continue
@@ -314,6 +346,7 @@ class DroneRecognizer(RecognizerBase):
                 refilled += 1
                 self._io.log("%s 第 %d 步：第 %d 架剩余 %s → 点 100 燃料 (%d, %d) 第 %d 次"
                           % (name, index, i, text, int(pos[0]), int(pos[1]), attempt))
+                prev_frame = frame
                 frame = self._io.grab_checked(0.15)
                 text = self._read_drone_time(
                     frame, slot.get("label"))
@@ -322,8 +355,14 @@ class DroneRecognizer(RecognizerBase):
                               % (name, index, i, text or "?"))
                     break
                 if attempt >= max_clicks:
-                    self._io.log("%s 第 %d 步：第 %d 架补了 %d 次还是 %s，先放过"
-                              % (name, index, i, attempt, text or "?"))
+                    scene_frame = frame if frame is not None else prev_frame
+                    shot = self.save_shot(
+                        scene_frame, "Drone fuel refill fail", force=True,
+                        detail={"slot": i, "attempts": attempt, "text": text,
+                                "max_hours": max_hours})
+                    self._io.log("%s 第 %d 步：第 %d 架补了 %d 次还是 %s，先放过%s"
+                              % (name, index, i, attempt, text or "?",
+                                 diag.shot_suffix(shot)))
         if refilled == 0:
             self._io.log("%s 第 %d 步：燃料都够，本次没点" % (name, index))
         shot = self._io.grab_checked(0.15)

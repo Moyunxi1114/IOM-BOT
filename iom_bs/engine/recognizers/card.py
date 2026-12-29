@@ -9,6 +9,7 @@ import re
 import cv2
 import numpy as np
 
+from ... import diag
 from ...card_text import repair_card_drone_text, normalize_card_text, parse_card_text, card_structure_check
 from ...card_combine import (
     classify_combine_overlay, detect_action_label, extract_card_tier,
@@ -483,7 +484,20 @@ class CardRecognizer(RecognizerBase):
                 text = winner[0]
         return "ok", text, raws, rejects, shot_frame, sx
 
-    def _log_card_result(self, text, raws, rejects, shot_frame):
+    def _card_box_marks(self, top, shot_frame):
+        """提示框块 top[:4] 换成基准 1080×1920 坐标的 marks。"""
+        try:
+            if top is None or shot_frame is None:
+                return None
+            sx, sy = self._viewport.frame_scale(shot_frame.shape[:2])
+            x0, y0, x1, y1 = top[:4]
+            return [{"rect": [round(x0 / sx), round(y0 / sy),
+                              round((x1 - x0) / sx), round((y1 - y0) / sy)],
+                     "label": "card box"}]
+        except Exception:
+            return None
+
+    def _log_card_result(self, text, raws, rejects, shot_frame, top=None):
         """记录一次提示框识别结果、保存截图；若是有效 10/10 返回合成请求。"""
         request = None
         if text:
@@ -497,10 +511,13 @@ class CardRecognizer(RecognizerBase):
         else:
             raw_show = " ｜ ".join(dict.fromkeys(r for r in raws if r)) or "（无文字）"
             shot = self.save_shot(
-                shot_frame, "UNREAD %s" % raw_show[:120], force=True)
+                shot_frame, "UNREAD %s" % raw_show[:120], force=True,
+                detail={"raws": list(raws or []), "rejects": list(rejects or [])},
+                marks=self._card_box_marks(top, shot_frame))
             reason = " ｜ 拦截：%s" % "；".join(dict.fromkeys(rejects)) if rejects else ""
-            self._io.log("[card] （文字未识别）原始识别：%s%s ｜ 截图：%s"
-                      % (raw_show[:200], reason, shot or "（未保存）"))
+            self._io.log("[card] （文字未识别）原始识别：%s%s%s"
+                      % (raw_show[:200], reason,
+                         diag.shot_suffix(shot) if shot else " ｜ 截图：（未保存）"))
         return request
 
     def _log_card_fallback_vanished(self, top, shot_frame, raws):
@@ -516,9 +533,12 @@ class CardRecognizer(RecognizerBase):
             return
         seen.add(key)
         shot = self.save_shot(
-            shot_frame, "VANISHED %s" % raw_show[:120], force=True)
-        self._io.log("卡牌提示框兜底读取时框已消失，未点击 ｜ 原始识别：%s ｜ 截图：%s"
-                  % (raw_show[:200], shot or "（未保存）"))
+            shot_frame, "VANISHED %s" % raw_show[:120], force=True,
+            detail={"raws": list(raws or [])},
+            marks=self._card_box_marks(top, shot_frame))
+        self._io.log("卡牌提示框兜底读取时框已消失，未点击 ｜ 原始识别：%s%s"
+                  % (raw_show[:200],
+                     diag.shot_suffix(shot) if shot else " ｜ 截图：（未保存）"))
 
     @staticmethod
     def _card_popup_same(block, last_popup):
@@ -619,7 +639,7 @@ class CardRecognizer(RecognizerBase):
                     self._log_card_fallback_vanished(top, shot_frame, raws)
                 continue          # 提示框自己消失了（被别的逻辑点掉/淡出），不点不记
 
-            request = self._log_card_result(text, raws, rejects, shot_frame)
+            request = self._log_card_result(text, raws, rejects, shot_frame, top)
             if request is not None and on_10of10 is not None:
                 try:
                     on_10of10(request)

@@ -148,6 +148,11 @@ class DeviceIO(Protocol):
 
     def refresh_geometry(self, *, log_change: bool = False) -> None: ...
 
+    def diag_context(self) -> dict: ...
+
+    def save_scene(self, label: str, frame: Frame | None = None,
+                   detail: dict | None = None, marks: list | None = None) -> str | None: ...
+
 
 class RecognitionIO(Protocol):
     """识别任务需要宿主（Engine）提供的全部能力。"""
@@ -170,6 +175,8 @@ class RecognitionIO(Protocol):
     def record_hits(self, name: str, count: int) -> None: ...
 
     def wait_buy_checked(self, timeout: float, start: float | None = None) -> bool: ...
+
+    def diag_context(self) -> dict: ...
 
 
 class ViewportPort(Protocol):
