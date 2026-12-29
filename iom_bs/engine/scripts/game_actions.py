@@ -432,22 +432,27 @@ class GameActionsMixin:
         if not self._stop_flag.is_set() and not self._round_invalid:
             self._back_to_main(quiet=True)
 
-    def _af_scroll_stars_to_top(self, max_swipes: int = 4):
-        """反向上滑到顶（顶部反滑不动即到顶）。"""
-        prev_fp = None
+    def _af_scroll_stars_to_top(self, max_swipes: int = 14) -> bool:
+        """反向上滑到顶并校验顶部第一张星卡 Aries；未确认到顶返回 False。"""
         for _ in range(max_swipes):
             if self._stop_flag.is_set() or self._round_invalid:
-                return
+                return False
             if not self._af_swipe(STARGAZING_SCROLL_UP[0], STARGAZING_SCROLL_UP[1],
                                   duration=0.32, settle=0.45):
-                return
-            frame = self._grab_checked(0.2)
-            if frame is None:
+                return False
+            frame = self._grab_checked(0.25)
+            if frame is None or not self._af_stars_top_visible(frame):
                 continue
-            fp = self._device.fingerprint(frame)
-            if prev_fp is not None and not self._device.frames_differ(prev_fp, fp):
-                return
-            prev_fp = fp
+            frame2 = self._grab_checked(0.18)
+            if frame2 is not None and self._af_stars_top_visible(frame2):
+                return True
+        self._log("AutoFarm 星卡列表：反滑 %d 次仍未校验到顶部 Aries" % max_swipes)
+        return False
+
+    def _af_stars_top_visible(self, frame) -> bool:
+        """隐藏满级关闭时，顶部可见完全露出的 Aries（index=0）。"""
+        cards = self._recognizer.read_visible_star_cards(frame) or []
+        return any(c.get("index") == 0 and c.get("fully_visible", False) for c in cards)
 
     def _af_read_star_hide_menu(self):
         """点左上菜单并读复选框（保持菜单展开）；失败返回 None。"""
@@ -493,36 +498,42 @@ class GameActionsMixin:
         self._af_close_star_hide_menu()
         return True
 
-    def _stargazing_ensure_hide_maxed(self) -> tuple[bool, object]:
-        """Stars 页确保已开隐藏满级并回顶部；返回 (是否成功, 当前帧)。"""
+    def _stargazing_enable_hide_verified_top(self) -> tuple[str, object]:
+        """确保隐藏满级关闭→校验回顶→顶部开启→轮询可见星卡。"""
         res = self._af_read_star_hide_menu()
         if res is None:
-            return False, None
+            self._log("AutoFarm 观星：隐藏满级菜单或复选框不可读")
+            return "failed", self._grab_checked(0.25)
         checked, _frame = res
-        self._af_close_star_hide_menu()
-        if checked:
-            frame = self._grab_checked(0.3)
-            cards = self._recognizer.read_visible_star_cards(frame) if frame is not None else []
-            if cards:
-                return True, frame
-            # 已开但列表空白：关 → 滑顶 → 再开
-            self._log("AutoFarm 观星隐藏满级已开但列表空白，执行「关→滑顶→开」恢复")
-            res2 = self._af_read_star_hide_menu()
-            if res2 is None:
-                return False, frame
-            if not self._af_toggle_star_hide(False, menu_open=True):
-                self._af_close_star_hide_menu()
-                return False
+        if checked and not self._af_toggle_star_hide(False, menu_open=True):
             self._af_close_star_hide_menu()
-            self._af_scroll_stars_to_top()
-            if not self._af_enable_star_hide_from_top():
-                return False, self._grab_checked(0.25)
-            return True, self._grab_checked(0.3)
-        # 当前未勾选：先把列表滑到顶部，再开开关
-        self._af_scroll_stars_to_top()
+            self._log("AutoFarm 观星：关闭隐藏满级失败")
+            return "failed", self._grab_checked(0.25)
+        self._af_close_star_hide_menu()
+        if not self._af_scroll_stars_to_top():
+            self._log("AutoFarm 观星：关闭隐藏满级后回顶校验失败")
+            return "failed", self._grab_checked(0.25)
         if not self._af_enable_star_hide_from_top():
-            return False, self._grab_checked(0.25)
-        return True, self._grab_checked(0.3)
+            self._log("AutoFarm 观星：顶部开启隐藏满级失败")
+            return "failed", self._grab_checked(0.25)
+        hit, frame = self._poll_frame(
+            lambda f: bool(self._recognizer.read_visible_star_cards(f)), 1.5)
+        if hit and frame is not None:
+            return "ok", frame
+        return "all_maxed", frame if frame is not None else self._grab_checked(0.25)
+
+    def _stargazing_ensure_hide_maxed(self) -> tuple[str, object]:
+        """返回状态+帧：ok 可见星卡 / all_maxed 顶部开启并重试后仍无卡 / failed 操作失败。"""
+        status, frame = self._stargazing_enable_hide_verified_top()
+        if status != "all_maxed":
+            return status, frame
+        self._log("AutoFarm 观星：顶部开启隐藏满级后无可见星卡，执行「关→校验回顶→开」恢复重试")
+        status, frame2 = self._stargazing_enable_hide_verified_top()
+        if status == "ok":
+            return "ok", frame2
+        if status == "failed":
+            return "failed", frame2
+        return "all_maxed", frame2 if frame2 is not None else frame
 
     def _stargazing_disable_hide_maxed(self) -> bool:
         """Stars 页取消隐藏满级并复核未勾（已未勾时只收起菜单）。"""

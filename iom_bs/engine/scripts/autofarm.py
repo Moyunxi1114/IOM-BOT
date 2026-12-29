@@ -850,7 +850,9 @@ class AutoFarmScriptMixin:
             if not self._stargazing_disable_hide_maxed():
                 self._log("AutoFarm 星星流程：关闭隐藏满级失败，跳过")
                 return False
-            self._af_scroll_stars_to_top()
+            if not self._af_scroll_stars_to_top():
+                self._log("AutoFarm 星星流程：关闭隐藏满级后回顶校验失败，跳过")
+                return False
             card, last = self._stargazing_locate_star_card(star_name)
             if card is None:
                 shot = self._recognizer.save_shot(last, "AutoFarm star locate fail", force=True)
@@ -875,17 +877,30 @@ class AutoFarmScriptMixin:
         card = None
         target_label = None
         try:
-            ok, frame = self._stargazing_ensure_hide_maxed()
-            if not ok:
-                self._log("AutoFarm 观星：隐藏满级星星开关处理失败，跳过")
+            status, frame = self._stargazing_ensure_hide_maxed()
+            if status == "failed":
+                self._log("AutoFarm 观星：隐藏满级回顶/开关处理失败，跳过本轮")
                 self._note_skip(name, "隐藏满级开关失败")
                 return
-            frame = self._grab_checked(0.3)
+            if status == "all_maxed":
+                if not self._stargazing_disable_hide_maxed():
+                    self._log("AutoFarm 观星：全满级判定后取消隐藏满级失败，未能恢复完整列表")
+                frame = self._grab_checked(0.3) or frame
+                shot = self._recognizer.save_shot(frame, "AutoFarm stargaze all maxed", force=True)
+                self._log("AutoFarm 观星：已确认顶部且开启隐藏满级，恢复重试后仍无可见星卡，"
+                          "判定 20 颗已满级/无可升级，自动关闭 AutoFarm 开关%s"
+                          % ((" ｜ 截图：" + shot) if shot else ""))
+                self._disable_item(name)
+                return
+            if frame is None:
+                frame = self._grab_checked(0.3)
             cards = self._recognizer.read_visible_star_cards(frame) if frame is not None else []
             if not cards:
-                self._log("AutoFarm 观星：隐藏满级开启后无可见星卡，判定 20 颗已满级/无可升级，"
-                          "自动关闭 AutoFarm 开关")
-                self._disable_item(name)
+                shot = self._recognizer.save_shot(
+                    frame, "AutoFarm stargaze empty cards", force=True)
+                self._log("AutoFarm 观星：隐藏满级处理后未读到可见星卡，跳过本轮不关闭开关%s"
+                          % ((" ｜ 截图：" + shot) if shot else ""))
+                self._note_skip(name, "星卡列表不可读")
                 return
             target_label = cards[0]["name"]
             self._log("AutoFarm 观星：按隐藏满级后顶部第一张星卡选择 %s" % target_label)
@@ -894,8 +909,13 @@ class AutoFarmScriptMixin:
                 frame = self._grab_checked(0.25)
                 cards = self._recognizer.read_visible_star_cards(frame) if frame is not None else []
                 if not cards:
-                    self._log("AutoFarm 观星：隐藏满级后列表无可升级星卡，自动关闭 AutoFarm 开关")
-                    self._disable_item(name)
+                    shot = self._recognizer.save_shot(
+                        last if last is not None else frame,
+                        "AutoFarm stargaze list vanished", force=True)
+                    self._log("AutoFarm 观星：定位目标 %s 时星卡列表异常不可见，"
+                              "跳过本轮不关闭开关%s"
+                              % (target_label, (" ｜ 截图：" + shot) if shot else ""))
+                    self._note_skip(name, "星卡列表异常")
                     return
                 shot = self._recognizer.save_shot(last, "AutoFarm stargaze card miss", force=True)
                 self._log("AutoFarm 观星：未定位到目标星卡 %s%s"
