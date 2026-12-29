@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -48,6 +49,8 @@ MODELS_DIR = os.path.join(BASE_DIR, "models", "rapidocr")
 LOGS_DIR = os.path.join(BASE_DIR, "logs")
 CARD_SHOT_DIR = os.path.join(LOGS_DIR, "card-shots")
 CONFIG_BACKUP_DIR = os.path.join(LOGS_DIR, "config-backup")
+# config-backup 只保留最近 N 份（备份成功后自动清理，无配置项）
+CONFIG_BACKUP_KEEP = 5
 FREEZE_DUMP_DIR = os.path.join(LOGS_DIR, "freeze-dump")
 CODES_STATE_PATH = os.path.join(LOGS_DIR, "codes-state.json")
 GAME_JSON_PATH = os.path.join(LOGS_DIR, "game-stats.json")
@@ -508,6 +511,29 @@ def load_config(path: str = CONFIG_PATH) -> LoadResult:
     return LoadResult(cfg, warnings)
 
 
+_BACKUP_NAME_RE = re.compile(r"config-(\d{8}-\d{6})(?:-(\d+))?\.json")
+
+
+def cleanup_config_backups(backup_dir: str = CONFIG_BACKUP_DIR,
+                           keep: int = CONFIG_BACKUP_KEEP) -> None:
+    """只保留最近 keep 份 config-*.json 备份，删除更旧的；失败忽略。"""
+    try:
+        names = os.listdir(backup_dir)
+    except OSError:
+        return
+    items = []
+    for name in names:
+        m = _BACKUP_NAME_RE.fullmatch(name)
+        if m is not None:
+            items.append((m.group(1), int(m.group(2) or 0), name))
+    items.sort()
+    for _, _, name in items[:-max(1, keep)]:
+        try:
+            os.remove(os.path.join(backup_dir, name))
+        except OSError:
+            pass
+
+
 def backup_config(path: str = CONFIG_PATH, backup_dir: str = CONFIG_BACKUP_DIR) -> str | None:
     """把现有 config.json 完整备份到 logs\\config-backup\\，返回备份路径；失败返回 None。"""
     if not os.path.isfile(path):
@@ -521,6 +547,7 @@ def backup_config(path: str = CONFIG_PATH, backup_dir: str = CONFIG_BACKUP_DIR) 
             target = os.path.join(backup_dir, "config-%s-%d.json" % (stamp, n))
             n += 1
         shutil.copy2(path, target)
+        cleanup_config_backups(backup_dir)
         return target
     except OSError:
         return None
