@@ -674,6 +674,9 @@ class Engine(
     def _is_ob_exit(self, frame):
         return self._recognizer.is_ob_exit(frame)
 
+    def _is_ob_settle(self, frame):
+        return self._recognizer.is_ob_settle(frame)
+
     def _find_buy_checked(self, frame):
         return self._recognizer.find_buy_checked(frame)
 
@@ -768,6 +771,21 @@ class Engine(
                     return True
                 if not quiet:
                     self._log("从 Obelisk 战斗页退出来了，但还没到主界面（当前 %s），再来一轮"
+                              % (self._STATE_CN.get(after, after) if after else "取不到画面"))
+                continue
+            # Obelisk 奖励/结算页：底部红叉点不动，点中间 Return To Mines 回矿场
+            if state == "other" and self._is_ob_settle(frame):
+                if not quiet:
+                    self._log("当前在 Obelisk 结算页，点 Return To Mines 回矿场")
+                self._click(*self._scale_point(OB_RETURN_POS))
+                if not self._sleep(0.5):
+                    return False
+                after = self._page_state()
+                if after == "main":
+                    self._log("已从 Obelisk 结算页退回主界面（Return To Mines）")
+                    return True
+                if not quiet:
+                    self._log("从 Obelisk 结算页退出来了，但还没到主界面（当前 %s），再来一轮"
                               % (self._STATE_CN.get(after, after) if after else "取不到画面"))
                 continue
             # 活动页多点几次；其它页面也留两次机会，过渡动画没走完时多点一次就过去了

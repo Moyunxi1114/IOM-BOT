@@ -314,6 +314,11 @@ OB_EXIT_BOX = (976, 490, 1048, 564)   # 注意是 x1,y1,x2,y2（_red_ratio 的�
 OB_EXIT_RED = 0.30
 OB_EXIT_POS = (1012, 527)
 OB_RETURN_POS = (540, 1277)
+# Obelisk 奖励/结算页：中间大红按钮写着 Return To Mines。Fight 页同位置也有一块红按钮
+# （Attack Obelisk），红占比区分不了（19:11 现场截图实测结算页 0.963、Fight 页 0.917），
+# 所以红占比只当 OCR 前的门槛，还得裁 OB_RETURN_BOX 认出 Return To Mines 文字才算。
+OB_RETURN_BOX = (350, 1185, 730, 1395)   # x1,y1,x2,y2，实测 1x OCR 读出 Return To Mines
+OB_RETURN_RED = 0.30
 
 # Obelisk Stats 卡第 4 行「Fight Duration: M:SS」（1080×1920 基准，x1,y1,x2,y2；
 # 19:11 现场截图实测行亮像素 y 628–655 / x 316–755，3x 放大 OCR 读出整行）。
