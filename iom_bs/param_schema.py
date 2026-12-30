@@ -13,7 +13,9 @@ from dataclasses import dataclass
 import math
 
 from .config import (
-    AUTOFARM_MODES, BOMB_NAMES, CODES_INTERVAL_MAX_HOURS,
+    AUTOFARM_BLACKHOLE_FEED_MODES, AUTOFARM_BLACKHOLE_FILL_ORDERS,
+    AUTOFARM_MODES, AUTOFARM_STARGAZE_SUBMODES,
+    AUTOFARM_STATUE_GEMS_FALLBACKS, BOMB_NAMES, CODES_INTERVAL_MAX_HOURS,
     CODES_INTERVAL_MIN_HOURS, EVENT_MODES, GIFT_QUIET_MAX_MINUTES,
     PAUSE_MINUTES_MAX, RELICS_AVG_MAX, RELICS_AVG_MIN, STARGAZE_THRESHOLD_DECIMALS,
     STARGAZE_THRESHOLD_MAX, STARGAZE_THRESHOLD_MIN, STARGAZE_THRESHOLD_UNITS,
@@ -69,6 +71,10 @@ PARAM_SPECS = {
         "stargaze_threshold_value": FloatField(
             STARGAZE_THRESHOLD_MIN, STARGAZE_THRESHOLD_MAX, STARGAZE_THRESHOLD_DECIMALS),
         "stargaze_threshold_unit": ChoiceField(tuple(STARGAZE_THRESHOLD_UNITS)),
+        "statue_gems_fallback": ChoiceField(tuple(AUTOFARM_STATUE_GEMS_FALLBACKS)),
+        "stargaze_submode": ChoiceField(tuple(AUTOFARM_STARGAZE_SUBMODES)),
+        "blackhole_feed_mode": ChoiceField(tuple(AUTOFARM_BLACKHOLE_FEED_MODES)),
+        "blackhole_fill_order": ChoiceField(tuple(AUTOFARM_BLACKHOLE_FILL_ORDERS)),
     },
     "Drone": {
         "upgrade": BoolField(),

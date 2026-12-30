@@ -14,7 +14,7 @@ from ...game_json import (
     validate_game_stats_payload, write_windows_clipboard,
 )
 from ...stargazing import ROTATION_KEYS
-from ...statues import STAR_INDEX
+from ...statues import STAR_INDEX, STAR_NAMES
 from ...vision import (
     CONSTRUCT_ENTRY_POS, CONSTRUCT_MENU_POS, CONSTRUCT_STATUES_POS,
     DRONE_ENTRY_POS, DRONE_MENU_POS, DRONE_SUITS_TAB_POS,
@@ -874,7 +874,7 @@ class GameActionsMixin:
         return bool(hit)
 
     def _af_read_currencies_stars(self) -> tuple[list[dict] | None, str]:
-        """主界面顶栏矿车 → 只切 Stars 页签逐行 OCR 23 颗星（后 3 行可空白占位）。"""
+        """主界面顶栏矿车 → 只切 Stars 页签逐行 OCR 23 颗星（末尾空白行按未解锁占位）。"""
         if self._stop_flag.is_set() or self._round_invalid:
             return None, "已中止"
         if not self._ensure_main("AutoFarm"):
@@ -898,14 +898,22 @@ class GameActionsMixin:
                         if (idx < len(rows) and rows[idx].get("value") is None
                                 and row.get("value") is not None):
                             rows[idx] = row
-                need_retry = not rows
-                for idx, row in enumerate(rows):
-                    if row.get("value") is not None:
-                        continue
-                    raw = str(row.get("raw") or "").strip()
-                    if idx < 20 or raw:
+                need_retry = not rows or len(rows) != len(STAR_NAMES)
+                if not need_retry:
+                    last_val_idx = max(
+                        (idx for idx, row in enumerate(rows)
+                         if row.get("value") is not None), default=-1)
+                    if last_val_idx < 0:
                         need_retry = True
-                        break
+                    else:
+                        for idx, row in enumerate(rows):
+                            if idx <= last_val_idx:
+                                if row.get("value") is None:
+                                    need_retry = True
+                                    break
+                            elif str(row.get("raw") or "").strip():
+                                need_retry = True
+                                break
                 if not need_retry:
                     break
             if not rows:

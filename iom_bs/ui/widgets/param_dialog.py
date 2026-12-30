@@ -31,12 +31,6 @@ AUTOFARM_MODE_LABELS = (
     ("stargaze", "观星模式"),
     ("blackhole", "黑洞模式"),
 )
-AUTOFARM_MODE_DESCRIPTIONS = {
-    "statue": "按 Bar → Vein → Star 逐座补齐当前雕像；钻石不够自动切去黑洞。",
-    "stargaze": "打开 Currencies → Stars，从上到下选第一颗持有量低于阈值的星，"
-                "跟随 + Wish；全部达标后关闭。",
-    "blackhole": "按 star → vein 补齐 3 列材料，三列都达标后自动 Feed 一次。",
-}
 _UNIT_SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 _PARAM_META = {
     "Drone": ("无人机：升级 / 买油 / 燃料", "D"),
@@ -100,6 +94,91 @@ def _field_hint(text: str, parent=None) -> QLabel:
     lbl.setObjectName("FieldHint")
     lbl.setWordWrap(True)
     return lbl
+
+
+class SegmentedControl(QWidget):
+    """互斥分段选择控件：浅底圆角容器 + 选中项粉色软底深粉粗体。"""
+
+    changed = Signal(str)
+
+    def __init__(self, options, current: str, widths=None, parent=None):
+        super().__init__(parent)
+        self._options = list(options)
+        self._values = [value for value, _ in self._options]
+        self._current = current if current in self._values else self._values[0]
+        self.setObjectName("ModeSegment")
+        self.setStyleSheet(
+            "QWidget#ModeSegment { background:%s; border:1px solid %s; border-radius:9px; }"
+            % (THEME.input_bg, THEME.input_border))
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(2)
+        widths = list(widths or [])
+        self._buttons = []
+        for idx, (value, text) in enumerate(self._options):
+            btn = QPushButton(text, self)
+            btn.setCheckable(True)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setFixedSize(int(widths[idx]) if idx < len(widths) else 82, 28)
+            btn.clicked.connect(lambda _checked=False, v=value: self._select(v, emit=True))
+            lay.addWidget(btn)
+            self._buttons.append((btn, value))
+        self._apply_style()
+
+    def _apply_style(self):
+        for btn, value in self._buttons:
+            selected = value == self._current
+            btn.setChecked(selected)
+            if selected:
+                btn.setStyleSheet(
+                    "QPushButton { background:%s; color:%s; border:none; border-radius:7px;"
+                    " font-size:12px; font-weight:600; }"
+                    % (THEME.primary_soft, THEME.primary_pressed))
+            else:
+                btn.setStyleSheet(
+                    "QPushButton { background:transparent; color:%s; border:none;"
+                    " border-radius:7px; font-size:12px; }" % THEME.text_dim)
+
+    def _select(self, value: str, emit: bool = True):
+        if value not in self._values:
+            return
+        changed = value != self._current
+        self._current = value
+        self._apply_style()
+        if emit and changed:
+            self.changed.emit(value)
+
+    def value(self) -> str:
+        return self._current
+
+    def set_value(self, value: str):
+        self._select(value, emit=False)
+
+
+def _field_row_widget(parent, key: str, widget: QWidget, hint: str = ""):
+    box = QWidget(parent)
+    row = QHBoxLayout(box)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(12)
+    left = QVBoxLayout()
+    left.setSpacing(2)
+    key_lbl = QLabel(key, box)
+    key_lbl.setObjectName("FieldKey")
+    left.addWidget(key_lbl)
+    if hint:
+        left.addWidget(_field_hint(hint, box))
+    row.addLayout(left, 1)
+    row.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
+    return box
+
+
+def _section_widget(parent):
+    box = QWidget(parent)
+    lay = QVBoxLayout(box)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(8)
+    return box, lay
 
 
 class CardDialog(QDialog):
@@ -459,6 +538,8 @@ class ScriptParamDialog(CardDialog):
         if builder is not None:
             builder()
         self.add_buttons()
+        if name == "AutoFarm":
+            self._af_sync_view()
 
     # ---- 小工具
 
@@ -558,6 +639,13 @@ class ScriptParamDialog(CardDialog):
 
     def _build_autofarm(self):
         self.setMinimumWidth(580)
+        specs = PARAM_SPECS["AutoFarm"]
+
+        def initial_choice(key: str, default: str) -> str:
+            choices = specs[key].choices
+            value = str(self._item.get(key) or default)
+            return value if value in choices else default
+
         # 运行模式
         card = self.add_card("运行模式")
         tip = _field_hint("改完下一轮生效", card)
@@ -566,10 +654,10 @@ class ScriptParamDialog(CardDialog):
         row.setSpacing(12)
         combo = QComboBox(self)
         combo.setFixedWidth(190)
-        for mode in PARAM_SPECS["AutoFarm"]["mode"].choices:
+        for mode in specs["mode"].choices:
             label = dict(AUTOFARM_MODE_LABELS).get(mode, mode)
             combo.addItem(label, mode)
-        current = str(self._item.get("mode") or "statue")
+        current = initial_choice("mode", "statue")
         idx = combo.findData(current)
         combo.setCurrentIndex(idx if idx >= 0 else 0)
         row.addWidget(combo, 0, Qt.AlignmentFlag.AlignTop)
@@ -579,17 +667,39 @@ class ScriptParamDialog(CardDialog):
         self._fields["mode"] = combo
         self._af_mode_desc = desc
 
-        def _sync_desc():
-            self._af_mode_desc.setText(AUTOFARM_MODE_DESCRIPTIONS.get(
-                str(combo.currentData() or "statue"), ""))
+        # 雕像专属：只缺钻石时切换到
+        statue_block, statue_lay = _section_widget(card)
+        statue_lay.addWidget(_divider(statue_block))
+        self._af_statue_fallback = SegmentedControl(
+            (("blackhole", "黑洞模式"), ("stargaze", "观星模式")),
+            initial_choice("statue_gems_fallback", "blackhole"),
+            widths=(88, 88), parent=statue_block)
+        self._fields["statue_gems_fallback"] = self._af_statue_fallback
+        statue_lay.addWidget(_field_row_widget(
+            statue_block, "只缺钻石时切换到", self._af_statue_fallback,
+            "等待期间临时切模式，钻石满足后自动切回雕像"))
+        card.add(statue_block)
+        self._af_statue_block = statue_block
 
-        combo.currentIndexChanged.connect(lambda _i: _sync_desc())
-        _sync_desc()
+        # 观星专属：子模式 + 阈值 / 升级规则
+        stargaze_block, stargaze_lay = _section_widget(card)
+        stargaze_lay.addWidget(_divider(stargaze_block))
+        self._af_stargaze_submode = SegmentedControl(
+            (("farm", "刷取资源"), ("upgrade", "升级星星")),
+            initial_choice("stargaze_submode", "farm"),
+            widths=(82, 82), parent=stargaze_block)
+        self._fields["stargaze_submode"] = self._af_stargaze_submode
+        stargaze_lay.addWidget(_field_row_widget(
+            stargaze_block, "观星子模式", self._af_stargaze_submode,
+            "刷取资源：阈值选星只跟随；升级星星：顶部选星红底升级"))
 
-        self.add_divider(card)
-        value_spec = PARAM_SPECS["AutoFarm"]["stargaze_threshold_value"]
-        unit_spec = PARAM_SPECS["AutoFarm"]["stargaze_threshold_unit"]
-        pair = QWidget(card)
+        farm_box = QWidget(stargaze_block)
+        farm_lay = QVBoxLayout(farm_box)
+        farm_lay.setContentsMargins(0, 0, 0, 0)
+        farm_lay.setSpacing(8)
+        value_spec = specs["stargaze_threshold_value"]
+        unit_spec = specs["stargaze_threshold_unit"]
+        pair = QWidget(farm_box)
         pair_lay = QHBoxLayout(pair)
         pair_lay.setContentsMargins(0, 0, 0, 0)
         pair_lay.setSpacing(8)
@@ -620,17 +730,61 @@ class ScriptParamDialog(CardDialog):
         unit_combo.setCurrentIndex(unit_idx)
         pair_lay.addWidget(value_spin)
         pair_lay.addWidget(unit_combo)
-        self.add_field_row(card, "观星达标阈值", pair,
-                           hint="所有星星共用；持有量 ≥ 阈值就跳过")
+        farm_lay.addWidget(_field_row_widget(
+            farm_box, "刷取资源阈值", pair,
+            "所有已解锁星星共用；持有量 ≥ 阈值就跳过"))
+        farm_lay.addWidget(_field_hint(
+            "阈值只对刷取资源生效：只跟随 + Wish，不点购买升级；"
+            "未解锁星星自动跳过，解锁后自动纳入。", farm_box))
         self._fields["stargaze_threshold_value"] = value_spin
         self._fields["stargaze_threshold_unit"] = unit_combo
-        card.add(_field_hint(
-            "阈值只对观星模式生效：只跟随 + Wish，不点购买升级；"
-            "解锁 Vulpecula / Corvus / Hydra 后自动纳入。", card))
+        stargaze_lay.addWidget(farm_box)
+        self._af_stargaze_farm_box = farm_box
 
-        # 当前记录
-        rec_card = self.add_card("当前记录")
-        self._af_clear_btn = QPushButton("清除记录", rec_card)
+        upgrade_box = QWidget(stargaze_block)
+        upgrade_lay = QVBoxLayout(upgrade_box)
+        upgrade_lay.setContentsMargins(0, 0, 0, 0)
+        upgrade_lay.setSpacing(8)
+        upgrade_lay.addWidget(_divider(upgrade_box))
+        upgrade_lay.addWidget(_field_hint(
+            "升级星星：隐藏满级后定位顶部第一张星卡；购买按钮亮红时连续点击升级"
+            "（每次 +1，无二次确认），暗/绿时改为跟随 + Wish；全部满级后自动关闭 AutoFarm。",
+            upgrade_box))
+        stargaze_lay.addWidget(upgrade_box)
+        self._af_stargaze_upgrade_box = upgrade_box
+        card.add(stargaze_block)
+        self._af_stargaze_block = stargaze_block
+
+        # 黑洞专属：Feed 方式 + 资源补齐顺序
+        blackhole_block, blackhole_lay = _section_widget(card)
+        blackhole_lay.addWidget(_divider(blackhole_block))
+        self._af_feed_mode = SegmentedControl(
+            (("auto", "自动 Feed"), ("manual", "手动 Feed")),
+            initial_choice("blackhole_feed_mode", "auto"),
+            widths=(86, 86), parent=blackhole_block)
+        self._fields["blackhole_feed_mode"] = self._af_feed_mode
+        blackhole_lay.addWidget(_field_row_widget(
+            blackhole_block, "三槽达标后", self._af_feed_mode,
+            "自动点 Feed / 仅日志提醒，由你手动点"))
+        blackhole_lay.addWidget(_divider(blackhole_block))
+        self._af_fill_order = SegmentedControl(
+            (("star_vein", "Star → Vein"), ("vein_star", "Vein → Star")),
+            initial_choice("blackhole_fill_order", "star_vein"),
+            widths=(94, 94), parent=blackhole_block)
+        self._fields["blackhole_fill_order"] = self._af_fill_order
+        blackhole_lay.addWidget(_field_row_widget(
+            blackhole_block, "资源补齐顺序", self._af_fill_order,
+            "三槽未齐时先刷哪一类；同类按槽位顺序"))
+        blackhole_lay.addWidget(_field_hint(
+            "三槽全部达标才 Feed；游戏二次确认仍由你手动确认；满级后自动关闭。",
+            blackhole_block))
+        card.add(blackhole_block)
+        self._af_blackhole_block = blackhole_block
+
+        # 雕像进度（仅雕像模式显示）
+        rec_card = self.add_card("雕像进度")
+        self._af_statue_card = rec_card
+        self._af_clear_btn = QPushButton("清除提示", rec_card)
         self._af_clear_btn.setObjectName("SoftBtn")
         self._af_clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._af_clear_btn.clicked.connect(self._af_clear_records)
@@ -640,7 +794,7 @@ class ScriptParamDialog(CardDialog):
         right_lay = QVBoxLayout(right_box)
         right_lay.setContentsMargins(0, 0, 0, 0)
         right_lay.setSpacing(2)
-        self._af_statue_title = QLabel("无", right_box)
+        self._af_statue_title = QLabel("", right_box)
         self._af_statue_title.setObjectName("RecordTitle")
         self._af_statue_title.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -650,37 +804,95 @@ class ScriptParamDialog(CardDialog):
         self._af_statue_status.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         right_lay.addWidget(self._af_statue_status)
-        self.add_field_row(rec_card, "雕像达标记录", right_box)
+        rec_card.add(_field_row_widget(rec_card, "W4 雕像", right_box))
+
+        combo.currentIndexChanged.connect(lambda _i: self._af_sync_view())
+        for seg in (self._af_statue_fallback, self._af_stargaze_submode,
+                    self._af_feed_mode, self._af_fill_order):
+            seg.changed.connect(lambda _v: self._af_sync_view())
         self._af_refresh_records()
+        self._af_sync_view()
+
+    def _af_sync_view(self, *_args):
+        mode = str(self._fields["mode"].currentData() or "statue")
+        submode = self._af_stargaze_submode.value()
+        fallback = self._af_statue_fallback.value()
+        feed_mode = self._af_feed_mode.value()
+        fill_order = self._af_fill_order.value()
+        if mode == "statue":
+            target = "黑洞" if fallback == "blackhole" else "观星"
+            desc = "按 Bar → Vein → Star 逐座补齐当前雕像；钻石不够自动切去%s。" % target
+        elif mode == "stargaze":
+            if submode == "upgrade":
+                desc = ("隐藏满级后取顶部第一张未满级星；红底自动连续升级，"
+                        "其余跟随 + Wish；全部满级后关闭。")
+            else:
+                desc = ("打开 Currencies → Stars，从上到下选第一颗持有量低于阈值的"
+                        "已解锁星，跟随 + Wish；全部已解锁星达标后关闭。")
+        elif feed_mode == "manual":
+            desc = "补齐三槽材料；三槽达标后只写日志提醒，由你手动点 Feed。"
+        else:
+            order_txt = "Vein → Star" if fill_order == "vein_star" else "Star → Vein"
+            desc = "按 %s 补齐 3 列材料，三槽都达标后自动点一次 Feed。" % order_txt
+        self._af_mode_desc.setText(desc)
+        self._af_statue_block.setVisible(mode == "statue")
+        self._af_stargaze_block.setVisible(mode == "stargaze")
+        self._af_blackhole_block.setVisible(mode == "blackhole")
+        self._af_stargaze_farm_box.setVisible(submode == "farm")
+        self._af_stargaze_upgrade_box.setVisible(submode == "upgrade")
+        self._af_statue_card.setVisible(mode == "statue")
+        self.layout().activate()
+        self.adjustSize()
+
+    @staticmethod
+    def _af_fmt_gems(value) -> str:
+        try:
+            gems = float(value)
+        except (TypeError, ValueError):
+            gems = 0.0
+        if gems >= 1.0 and abs(gems - round(gems)) < 1e-6:
+            return "{:,}".format(int(round(gems)))
+        return ("%.3f" % gems).rstrip("0").rstrip(".")
 
     def _af_refresh_records(self):
-        from ...config import AUTOFARM_STATE_PATH
+        from ...config import AUTOFARM_STATE_PATH, GAME_JSON_PATH
         from ...engine.scripts.autofarm import load_autofarm_state
+        from ...game_json import load_game_json_cache
+        from ...statues import load_statue_costs, statue_progress_view
+        rec, ok = load_game_json_cache(GAME_JSON_PATH)
+        stats = (rec.get("data") or {}).get("stats") if ok else None
+        costs, _source = load_statue_costs()
         state = load_autofarm_state(AUTOFARM_STATE_PATH)
-        wait = state.get("statue_wait")
-        if isinstance(wait, dict):
-            set_id = int(wait.get("set") or 3)
-            world = {1: 1, 2: 3, 3: 4}.get(set_id, 1)
-            stage_cn = {"gilded": "镀金", "normal": "建造",
-                        "platinized": "白金化"}.get(str(wait.get("stage")), str(wait.get("stage")))
-            self._af_statue_title.setText("W%d %s #%d"
-                                          % (world, stage_cn, int(wait.get("step") or 0)))
-            if wait.get("status") == "waiting_gems":
-                gems = float(wait.get("gems_need") or 0.0)
-                if gems >= 1.0 and abs(gems - round(gems)) < 1e-6:
-                    gems_txt = "{:,}".format(int(round(gems)))
-                else:
-                    gems_txt = ("%.3f" % gems).rstrip("0").rstrip(".")
-                status = "资源已齐 · 等 %s 钻石" % gems_txt
-            else:
-                status = "条件已齐 · 已通知，待手动镀金"
-            self._af_statue_status.setText(status)
+        view = statue_progress_view(stats, costs, state.get("statue_wait"))
+        if view is None:
+            self._af_statue_title.setText("进度待同步")
+            self._af_statue_status.setText("暂无 Game JSON")
             self._af_statue_status.setVisible(True)
-        else:
-            self._af_statue_title.setText("无")
+            self._af_valid_wait = None
+            self._af_clear_btn.setEnabled(False)
+            return
+        self._af_valid_wait = view.wait
+        if view.all_done:
+            self._af_statue_title.setText(
+                "建造 %d/%d · 镀金 %d/%d · 已全部完成"
+                % (view.normal_done, view.total, view.gilded_done, view.total))
             self._af_statue_status.setText("")
             self._af_statue_status.setVisible(False)
-        self._af_clear_btn.setEnabled(bool(wait))
+        else:
+            self._af_statue_title.setText(
+                "建造 %d/%d · 镀金 %d/%d"
+                % (view.normal_done, view.total, view.gilded_done, view.total))
+            wait = view.wait
+            if wait and wait.get("status") == "waiting_gems":
+                status = "%s · 材料已齐，还差 %s 钻石" % (
+                    view.next_label, self._af_fmt_gems(wait.get("gems_need")))
+            elif wait:
+                status = "%s · 材料与钻石已齐，等你点 Gild" % view.next_label
+            else:
+                status = "下一座：%s · 资源未齐" % view.next_label
+            self._af_statue_status.setText(status)
+            self._af_statue_status.setVisible(True)
+        self._af_clear_btn.setEnabled(bool(view.wait))
 
     def _af_clear_records(self):
         from ...config import AUTOFARM_STATE_PATH
@@ -698,6 +910,8 @@ class ScriptParamDialog(CardDialog):
                 self._item[key] = int(widget.value())
             elif isinstance(widget, QDoubleSpinBox):
                 self._item[key] = round(float(widget.value()), 3)
+            elif isinstance(widget, SegmentedControl):
+                self._item[key] = widget.value()
             elif isinstance(widget, QComboBox):
                 data = widget.currentData()
                 self._item[key] = data if data is not None else widget.currentText()

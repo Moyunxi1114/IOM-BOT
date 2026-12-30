@@ -60,8 +60,8 @@ class StatueStep:
 
     @property
     def label(self) -> str:
-        st_name = STATUE_STAGE_LABELS.get(self.stage, self.stage).split()[0]
-        return "W%d %s #%d" % (self.world, st_name, self.step)
+        st_name = _STATUE_STAGE_WORDS.get(self.stage, self.stage)
+        return "W%d %s第 %d 座" % (self.world, st_name, self.step)
 
 
 @dataclass(frozen=True)
@@ -75,6 +75,24 @@ class StatueSetProgress:
     gilded_done: int
     platinized_done: int
     max_stage: str               # set1/set2 为 "platinized"，set3 视成本表通常为 "gilded"
+
+
+@dataclass(frozen=True)
+class StatueProgressView:
+    """W4 雕像进度卡的纯逻辑视图；wait 仅在匹配当前下一座时保留。"""
+    set_id: int
+    world: int
+    normal_done: int
+    gilded_done: int
+    total: int
+    next_stage: str
+    next_step: int
+    next_label: str
+    wait: dict | None
+
+    @property
+    def all_done(self) -> bool:
+        return not self.next_stage
 
 
 # ---------------------------------------------------------------- Wiki 抓取与解析
@@ -354,6 +372,50 @@ def _make_step(set_id: int, stage: str, raw_row: dict) -> StatueStep:
         veins=tuple(veins),
         stars=tuple(stars),
         gems=int(raw_row.get("gems") or 0),
+    )
+
+
+_STATUE_STAGE_WORDS = {"normal": "建造", "gilded": "镀金", "platinized": "白金化"}
+
+
+def statue_progress_view(stats: dict, costs_data: dict,
+                         wait: dict | None = None) -> StatueProgressView | None:
+    """生成 W4（set_id=3）雕像进度视图，并校验 statue_wait 是否匹配当前下一座。
+
+    W4 按「9 座建造 → 9 座镀金」口径；stats 为空/非法返回 None。
+    仅当 wait 的 set/stage/step 与当前下一座完全一致时保留 wait，否则返回 None。
+    """
+    if not isinstance(stats, dict) or not stats:
+        return None
+    prog = next((p for p in read_all_statue_progress(stats, costs_data)
+                 if p.set_id == 3), None)
+    if prog is None:
+        return None
+    if prog.normal_done < 9:
+        next_stage, next_step = "normal", prog.normal_done + 1
+    elif prog.gilded_done < 9:
+        next_stage, next_step = "gilded", prog.gilded_done + 1
+    else:
+        next_stage, next_step = "", 0
+    next_label = ("%s第 %d 座" % (_STATUE_STAGE_WORDS[next_stage], next_step)
+                  if next_stage else "")
+    valid_wait = None
+    if next_stage and isinstance(wait, dict):
+        try:
+            w_set = int(wait.get("set") or 0)
+            w_step = int(wait.get("step") or 0)
+        except (TypeError, ValueError):
+            w_set, w_step = 0, 0
+        if (str(wait.get("status") or "") in ("waiting_gems", "ready_notified")
+                and w_set == 3
+                and str(wait.get("stage") or "") == next_stage
+                and w_step == next_step):
+            valid_wait = dict(wait)
+    return StatueProgressView(
+        set_id=3, world=4,
+        normal_done=prog.normal_done, gilded_done=prog.gilded_done, total=9,
+        next_stage=next_stage, next_step=next_step, next_label=next_label,
+        wait=valid_wait,
     )
 
 

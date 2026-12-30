@@ -76,6 +76,11 @@ STARGAZE_THRESHOLD_MIN = 0.01
 STARGAZE_THRESHOLD_MAX = 999.99
 STARGAZE_THRESHOLD_DECIMALS = 2
 STARGAZE_THRESHOLD_UNITS = tuple(GAME_NUMBER_UNIT_CHOICES)
+# AutoFarm 三模式专属设置枚举（默认值保持旧行为）
+AUTOFARM_STATUE_GEMS_FALLBACKS = ("blackhole", "stargaze")
+AUTOFARM_STARGAZE_SUBMODES = ("farm", "upgrade")
+AUTOFARM_BLACKHOLE_FEED_MODES = ("auto", "manual")
+AUTOFARM_BLACKHOLE_FILL_ORDERS = ("star_vein", "vein_star")
 
 # ---------------------------------------------------------------- 脚本归属常量
 
@@ -410,6 +415,19 @@ def _merge_items(raw_items, defaults: dict, warnings: list) -> dict:
             if key == "stargaze_threshold_unit":
                 value = user.get(key)
                 if isinstance(value, str) and value in STARGAZE_THRESHOLD_UNITS:
+                    out[name][key] = value
+                elif value is not None:
+                    warnings.append("%s 取值未知，已回退默认值" % path)
+                continue
+            enum_choices = {
+                "statue_gems_fallback": AUTOFARM_STATUE_GEMS_FALLBACKS,
+                "stargaze_submode": AUTOFARM_STARGAZE_SUBMODES,
+                "blackhole_feed_mode": AUTOFARM_BLACKHOLE_FEED_MODES,
+                "blackhole_fill_order": AUTOFARM_BLACKHOLE_FILL_ORDERS,
+            }.get(key)
+            if enum_choices is not None:
+                value = user.get(key)
+                if isinstance(value, str) and value in enum_choices:
                     out[name][key] = value
                 elif value is not None:
                     warnings.append("%s 取值未知，已回退默认值" % path)

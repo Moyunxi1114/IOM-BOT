@@ -38,6 +38,10 @@ SCRIPT_SPECS = (
             "enabled": False, "mode": "statue",
             "stargaze_threshold_value": 1.0,
             "stargaze_threshold_unit": "t",
+            "statue_gems_fallback": "blackhole",
+            "stargaze_submode": "farm",
+            "blackhole_feed_mode": "auto",
+            "blackhole_fill_order": "star_vein",
         },
     ),
     ScriptSpec(

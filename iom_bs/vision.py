@@ -179,6 +179,14 @@ def build_geometry(cfg):
         autofarm.get("stargaze_threshold_value", 1.0))
     items["AutoFarm"]["stargaze_threshold_unit"] = str(
         autofarm.get("stargaze_threshold_unit") or "t")
+    items["AutoFarm"]["statue_gems_fallback"] = str(
+        autofarm.get("statue_gems_fallback") or "blackhole")
+    items["AutoFarm"]["stargaze_submode"] = str(
+        autofarm.get("stargaze_submode") or "farm")
+    items["AutoFarm"]["blackhole_feed_mode"] = str(
+        autofarm.get("blackhole_feed_mode") or "auto")
+    items["AutoFarm"]["blackhole_fill_order"] = str(
+        autofarm.get("blackhole_fill_order") or "star_vein")
     return {"items": items}
 
 

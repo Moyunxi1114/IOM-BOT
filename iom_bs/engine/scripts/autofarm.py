@@ -11,14 +11,19 @@ import time
 from ... import diag
 from ...best_floor import recommend_for_target
 from ...config import (
-    AUTOFARM_MODES, AUTOFARM_STATE_PATH, BOMB_CELLS,
+    AUTOFARM_BLACKHOLE_FEED_MODES, AUTOFARM_BLACKHOLE_FILL_ORDERS,
+    AUTOFARM_MODES, AUTOFARM_STARGAZE_SUBMODES,
+    AUTOFARM_STATE_PATH, AUTOFARM_STATUE_GEMS_FALLBACKS, BOMB_CELLS,
     STARGAZE_THRESHOLD_DEFAULT_UNIT, STARGAZE_THRESHOLD_DEFAULT_VALUE,
 )
 from ...game_json import (
     DRONE_SUIT_NAMES, format_game_number, game_unit_multiplier, parse_game_number,
 )
 from ...stargazing import load_stargazing_data, read_stargazing_progress
-from ...statues import STAR_NAMES, StatueStep, load_statue_costs, plan_remaining_steps
+from ...statues import (
+    STAR_NAMES, StatueStep, load_statue_costs, plan_remaining_steps,
+    statue_progress_view,
+)
 from ...vision import (
     AUTO_BOMB_BUTTON_POS, AUTO_BOMB_PANEL_TEMPLATE, AUTO_BOMB_PANEL_THRESHOLD,
     AUTO_BOMB_PANEL_TOGGLE,
@@ -206,51 +211,61 @@ def statue_step_from_raw(set_id: int, stage: str, raw_row: dict) -> StatueStep:
 
 
 _STAGE_CN = {"bar": "Bar", "vein": "Vein", "star": "Star", "gilded": "镀金"}
-# 当前账号前 20 颗星已解锁，Stars 列表第 21~23 行为未解锁占位（可空白）
-STARGAZE_ALWAYS_UNLOCKED_COUNT = 20
+_STAGE_CN = {
+    "bar": "Bar", "vein": "Vein", "star": "Star",
+    "normal": "建造", "gilded": "镀金", "platinized": "白金化",
+}
 
 
 def select_stargaze_target(rows: list[dict], threshold: float):
     """按 Currencies Stars 顺序选第一颗当前持有量 < 阈值的已解锁星。
 
     返回 (target_row_or_None, all_reached, err)。
-    空白行仅允许出现在末尾未解锁占位；非空但无法解析或前 20 行缺值都视为读取失败。
+    已解锁星是列表连续前缀：最后一个有值行之后空白行视为未解锁占位跳过；
+    该行之前缺值/非空但解析失败、末尾行非空但解析失败、整表无数值都算读取失败。
     """
     if not isinstance(rows, list) or len(rows) != len(STAR_NAMES):
         return None, False, "星星行数异常（%s，应为 %d）" % (
             len(rows) if isinstance(rows, list) else "非列表", len(STAR_NAMES))
-    target = None
-    unlocked = 0
     for idx, row in enumerate(rows):
         if not isinstance(row, dict):
             return None, False, "第 %d 行星数据异常" % (idx + 1)
+    last_val_idx = max(
+        (idx for idx, row in enumerate(rows) if row.get("value") is not None),
+        default=-1)
+    if last_val_idx < 0:
+        return None, False, "未读到任何已解锁星星数值"
+    target = None
+    for idx, row in enumerate(rows):
         name = str(row.get("name") or STAR_NAMES[idx])
         value = row.get("value")
         raw = str(row.get("raw") or "").strip()
+        if idx > last_val_idx:
+            if raw:
+                return None, False, "第 %d 行 %s 数值解析失败（%r）" % (idx + 1, name, raw)
+            continue
         if value is None:
             if raw:
                 return None, False, "第 %d 行 %s 数值解析失败（%r）" % (idx + 1, name, raw)
-            if idx < STARGAZE_ALWAYS_UNLOCKED_COUNT:
-                return None, False, "第 %d 行 %s 未读到数值" % (idx + 1, name)
-            continue
+            return None, False, "第 %d 行 %s 未读到数值" % (idx + 1, name)
+        if isinstance(value, bool):
+            return None, False, "第 %d 行 %s 数值类型异常" % (idx + 1, name)
         try:
             num = float(value)
         except (TypeError, ValueError):
             return None, False, "第 %d 行 %s 数值类型异常" % (idx + 1, name)
         if not math.isfinite(num) or num < 0:
             return None, False, "第 %d 行 %s 数值非法" % (idx + 1, name)
-        unlocked += 1
         if target is None and num < float(threshold):
             target = dict(row, name=name)
-    if unlocked == 0:
-        return None, False, "未读到任何已解锁星星数值"
     if target is not None:
         return target, False, ""
     return None, True, ""
 
 
 def _world_step_label(world: int, stage: str, step: int) -> str:
-    return "W%d %s #%d" % (int(world), _STAGE_CN.get(stage, stage), int(step))
+    return "W%d %s第 %d 座" % (
+        int(world), _STAGE_CN.get(stage, stage), int(step))
 
 
 class AutoFarmScriptMixin:
@@ -260,6 +275,10 @@ class AutoFarmScriptMixin:
         item = self._item_cfg(name)
         mode = str(item.get("mode") or "statue")
         return mode if mode in AUTOFARM_MODES else "statue"
+
+    def _af_cfg_choice(self, name: str, key: str, choices, default: str) -> str:
+        value = str(self._item_cfg(name).get(key) or "")
+        return value if value in choices else default
 
     def _run_autofarm_action(self, name, item, last_run, done):
         last_run[name] = time.monotonic()
@@ -276,31 +295,49 @@ class AutoFarmScriptMixin:
         except Exception as exc:
             self._log("AutoFarm Game JSON 同步异常（继续本轮）：%s" % exc)
         state = load_autofarm_state()
-        # 模式自动纠偏：仅 waiting_gems 时雕像 ↔ 黑洞互换
         wait = state.get("statue_wait") or {}
-        if wait.get("status") == "waiting_gems" and mode in ("statue", "blackhole"):
-            frame = self._grab_checked(0.3)
-            gems, raw = self._read_top_gems(frame)
-            try:
-                need = float(wait.get("gems_need") or 0.0)
-            except (TypeError, ValueError):
-                need = 0.0
-            if gems is None:
-                self._log("AutoFarm 模式纠偏：顶栏钻石读取失败（%r），不切换" % raw)
-            elif need > 0 and mode == "statue" and gems < need:
-                self._set_item_param(name, "mode", "blackhole")
-                mode = "blackhole"
-                self._log("AutoFarm 模式纠偏：顶栏钻石 %s < 需求 %s，已切到黑洞模式"
-                          % (format_game_number(gems), format_game_number(need)))
-            elif need > 0 and mode == "blackhole" and gems >= need:
-                self._set_item_param(name, "mode", "statue")
-                mode = "statue"
-                self._log("AutoFarm 模式纠偏：顶栏钻石 %s ≥ 需求 %s，已切回雕像模式"
-                          % (format_game_number(gems), format_game_number(need)))
+        force_farm_for_wait = False
+        if wait.get("status") == "waiting_gems":
+            stats = self._af_game_stats()
+            if not stats:
+                self._log("AutoFarm 模式纠偏：缺少 Game JSON 缓存，无法校验雕像等待记录，本轮不切换")
+            else:
+                costs, _source = load_statue_costs()
+                view = statue_progress_view(stats, costs, wait)
+                valid_wait = view.wait if view is not None else None
+                if valid_wait is None:
+                    state["statue_wait"] = None
+                    save_autofarm_state(state)
+                    self._log("AutoFarm 模式纠偏：雕像等待记录与当前进度不一致，已清除旧记录并不切换")
+                else:
+                    force_farm_for_wait = True
+                    frame = self._grab_checked(0.3)
+                    gems, raw = self._read_top_gems(frame)
+                    try:
+                        need = float(valid_wait.get("gems_need") or 0.0)
+                    except (TypeError, ValueError):
+                        need = 0.0
+                    fallback = self._af_cfg_choice(
+                        name, "statue_gems_fallback",
+                        AUTOFARM_STATUE_GEMS_FALLBACKS, "blackhole")
+                    fallback_label = "黑洞模式" if fallback == "blackhole" else "观星模式"
+                    if gems is None:
+                        self._log("AutoFarm 模式纠偏：顶栏钻石读取失败（%r），不切换" % raw)
+                    elif need > 0 and mode == "statue" and gems < need:
+                        self._set_item_param(name, "mode", fallback)
+                        mode = fallback
+                        self._log("AutoFarm 模式纠偏：顶栏钻石 %s < 需求 %s，已切到%s"
+                                  % (format_game_number(gems), format_game_number(need),
+                                     fallback_label))
+                    elif need > 0 and mode in ("blackhole", "stargaze") and gems >= need:
+                        self._set_item_param(name, "mode", "statue")
+                        mode = "statue"
+                        self._log("AutoFarm 模式纠偏：顶栏钻石 %s ≥ 需求 %s，已切回雕像模式"
+                                  % (format_game_number(gems), format_game_number(need)))
         if mode == "statue":
             self._autofarm_statue(name, state)
         elif mode == "stargaze":
-            self._autofarm_stargaze(name)
+            self._autofarm_stargaze(name, forced_farm=force_farm_for_wait)
         else:
             self._autofarm_blackhole(name)
         return self._finish_action(name, done)
@@ -414,6 +451,12 @@ class AutoFarmScriptMixin:
     def _autofarm_statue(self, name: str, state: dict):
         costs, _source = load_statue_costs()
         stats = self._af_game_stats()
+        if stats and state.get("statue_wait"):
+            view = statue_progress_view(stats, costs, state.get("statue_wait"))
+            if view is not None and view.wait is None:
+                state["statue_wait"] = None
+                save_autofarm_state(state)
+                self._log("AutoFarm 雕像：旧等待记录与当前 Game JSON 进度不一致，已清除")
         steps = None
         if stats:
             _prog, steps, warn = plan_remaining_steps(stats, "gilded", 9, costs)
@@ -435,8 +478,9 @@ class AutoFarmScriptMixin:
         if wait and wait.get("status") == "ready_notified":
             rec_raw = find_raw_statue_row(costs, wait.get("set"), wait.get("stage"), wait.get("step"))
             if rec_raw is not None and statue_row_matches_conditions(conds, rec_raw):
-                self._log("AutoFarm 雕像：仍在等待用户手动点 Gild Statue（W4 镀金 #%d），本轮跳过"
-                          % int(wait.get("step") or 0))
+                self._log("AutoFarm 雕像：仍在等待用户手动点 Gild Statue（%s），本轮跳过"
+                          % _world_step_label(4, str(wait.get("stage") or "gilded"),
+                                              int(wait.get("step") or 0)))
                 return
             state["statue_wait"] = None
             save_autofarm_state(state)
@@ -456,7 +500,7 @@ class AutoFarmScriptMixin:
         if raw_row is not None and not statue_row_matches_conditions(conds, raw_row):
             match_row = find_statue_row_for_conditions(conds, step.set_id, step.stage, costs)
             if match_row is not None:
-                self._log("AutoFarm 雕像：界面需求与缓存步骤不一致，按界面匹配到 #%d"
+                self._log("AutoFarm 雕像：界面需求与缓存步骤不一致，按界面匹配到第 %d 座"
                           % int(match_row.get("step") or 0))
                 step = statue_step_from_raw(step.set_id, step.stage, match_row)
             else:
@@ -529,10 +573,15 @@ class AutoFarmScriptMixin:
                 "recorded_at": time.time(),
             }
             save_autofarm_state(state)
+            fallback = self._af_cfg_choice(
+                name, "statue_gems_fallback",
+                AUTOFARM_STATUE_GEMS_FALLBACKS, "blackhole")
+            fallback_label = "黑洞模式" if fallback == "blackhole" else "观星模式"
             self._log("AutoFarm 雕像 %s：Bar/Vein/Star 已齐但钻石不足（顶栏 %s / 需求 %s），"
-                      "记录 waiting_gems 并切到黑洞模式"
-                      % (label, format_game_number(top_gems), format_game_number(gems_need)))
-            self._set_item_param(name, "mode", "blackhole")
+                      "记录 waiting_gems 并切到%s"
+                      % (label, format_game_number(top_gems),
+                         format_game_number(gems_need), fallback_label))
+            self._set_item_param(name, "mode", fallback)
             return
         state["statue_wait"] = {
             "set": step.set_id, "stage": step.stage, "step": step.step,
@@ -607,8 +656,24 @@ class AutoFarmScriptMixin:
             return bool((follow_ok or rot) and drone_ok)
         return bool(follow_ok or rot)
 
-    def _autofarm_stargaze(self, name: str):
+    def _autofarm_stargaze(self, name: str, *, forced_farm: bool = False):
+        submode = self._af_cfg_choice(
+            name, "stargaze_submode", AUTOFARM_STARGAZE_SUBMODES, "farm")
+        if forced_farm:
+            if submode != "farm":
+                self._log("AutoFarm 观星：雕像等待钻石期间强制走刷取资源（忽略升级星星子模式）")
+            self._autofarm_stargaze_farm(name, waiting_guard=True)
+            return
+        if submode == "upgrade":
+            self._autofarm_stargaze_upgrade(name)
+        else:
+            self._autofarm_stargaze_farm(name, waiting_guard=False)
+
+    def _autofarm_stargaze_farm(self, name: str, *, waiting_guard: bool = False):
         cfg = self._item_cfg(name)
+        if waiting_guard:
+            self._log("AutoFarm 观星：正在为雕像等待钻石，本轮强制走刷取资源"
+                      "（不购买升级、不自动关闭）")
         try:
             threshold_value = float(cfg.get(
                 "stargaze_threshold_value", STARGAZE_THRESHOLD_DEFAULT_VALUE))
@@ -637,6 +702,11 @@ class AutoFarmScriptMixin:
             return
         if all_reached:
             unlocked = sum(1 for r in rows if r.get("value") is not None)
+            if waiting_guard:
+                self._log("AutoFarm 观星：全部已解锁星星达到阈值（阈值=%s，已解锁 %d 颗），"
+                          "但仍在等雕像钻石，保持 AutoFarm 开启等待切回雕像"
+                          % (threshold_label, unlocked))
+                return
             self._log("AutoFarm 观星：全部已解锁星星达到阈值（阈值=%s，已解锁 %d 颗），"
                       "自动关闭 AutoFarm 开关" % (threshold_label, unlocked))
             self._disable_item(name)
@@ -684,6 +754,92 @@ class AutoFarmScriptMixin:
         if follow_ok or rot or drone_ok:
             self._record_hits(name, 1)
 
+    def _autofarm_stargaze_upgrade(self, name: str):
+        data, _src = load_stargazing_data()
+        if not self._stargazing_enter("stars", "AutoFarm"):
+            self._note_skip(name, "无法进入 Stargazing")
+            return
+        follow_ok = False
+        rot = None
+        try:
+            status, frame = self._stargazing_ensure_hide_maxed()
+            if status == "failed":
+                self._log("AutoFarm 观星：隐藏满级回顶/开关处理失败，跳过本轮")
+                self._note_skip(name, "隐藏满级开关失败")
+                return
+            if status == "all_maxed":
+                if not self._stargazing_disable_hide_maxed():
+                    self._log("AutoFarm 观星：全满级判定后取消隐藏满级失败，未能恢复完整列表")
+                frame = self._grab_checked(0.3) or frame
+                shot = self._recognizer.save_shot(
+                    frame, "AutoFarm stargaze all maxed", force=True)
+                self._log("AutoFarm 观星：已确认顶部且开启隐藏满级，恢复重试后仍无可见星卡，"
+                          "判定已无未满级星卡/无可升级，自动关闭 AutoFarm 开关%s"
+                          % ((" ｜ 截图：" + shot) if shot else ""))
+                self._disable_item(name)
+                return
+            if frame is None:
+                frame = self._grab_checked(0.3)
+            cards = self._recognizer.read_visible_star_cards(frame) if frame is not None else []
+            if not cards:
+                shot = self._recognizer.save_shot(
+                    frame, "AutoFarm stargaze empty cards", force=True)
+                self._log("AutoFarm 观星：隐藏满级处理后未读到可见星卡，跳过本轮不关闭开关%s"
+                          % ((" ｜ 截图：" + shot) if shot else ""))
+                self._note_skip(name, "星卡列表不可读")
+                return
+            top_card, frame, cards = self._stargazing_read_top_unmaxed_card()
+            if top_card is None:
+                shot = self._recognizer.save_shot(
+                    frame, "AutoFarm stargaze top slot unstable", force=True)
+                seen = "、".join("%s(y=%d)" % (c["name"], c["y_title"])
+                                 for c in (cards or [])) or "无"
+                self._log("AutoFarm 观星：隐藏满级后顶部槽位无稳定星卡（读到：%s），"
+                          "跳过本轮不改跟随/Wish%s"
+                          % (seen, (" ｜ 截图：" + shot) if shot else ""))
+                self._note_skip(name, "顶部星卡读取不稳定")
+                return
+            target_label = top_card["name"]
+            self._log("AutoFarm 观星：按隐藏满级后顶部第一张星卡选择 %s（y=%d）"
+                      % (target_label, top_card["y_title"]))
+            card, last = self._stargazing_locate_star_card(target_label)
+            if card is None:
+                frame = self._grab_checked(0.25)
+                cards = self._recognizer.read_visible_star_cards(frame) if frame is not None else []
+                if not cards:
+                    shot = self._recognizer.save_shot(
+                        last if last is not None else frame,
+                        "AutoFarm stargaze list vanished", force=True)
+                    self._log("AutoFarm 观星：定位目标 %s 时星卡列表异常不可见，"
+                              "跳过本轮不关闭开关%s"
+                              % (target_label, (" ｜ 截图：" + shot) if shot else ""))
+                    self._note_skip(name, "星卡列表异常")
+                    return
+                shot = self._recognizer.save_shot(
+                    last, "AutoFarm stargaze card miss", force=True)
+                self._log("AutoFarm 观星：未定位到目标星卡 %s%s"
+                          % (target_label, (" ｜ 截图：" + shot) if shot else ""))
+                return
+            if card.get("buy_state") == "red":
+                bought = self._af_buy_located_star(card, target_label, 50)
+                if bought > 0:
+                    self._record_hits(name, 1)
+                return
+            self._log("AutoFarm 观星：%s 购买按钮=%s，转入刷星配置（跟随 + Wish）"
+                      % (target_label, card.get("buy_state")))
+            follow_ok = self._stargazing_follow_located_card(card, target_label)
+            rot = self._stargazing_apply_wish(target_label, data)
+            if self._stargazing_disable_hide_maxed():
+                self._log("AutoFarm 观星：跟随完成，已取消隐藏满级")
+            else:
+                self._log("AutoFarm 观星：跟随完成，取消隐藏满级失败")
+        finally:
+            self._stargazing_exit()
+        drone_ok = self._af_apply_drone_template("star")
+        self._af_ensure_auto_bomb(AUTOFARM_FIXED_AUTO_BOMBS["star"], "star")
+        if follow_ok or rot or drone_ok:
+            self._record_hits(name, 1)
+
     # ---------- 黑洞模式
 
     def _autofarm_blackhole(self, name: str):
@@ -723,6 +879,12 @@ class AutoFarmScriptMixin:
                 self._disable_item(name)
                 return
         if all(r["cur"] >= r["need"] for r in resolved):
+            feed_mode = self._af_cfg_choice(
+                name, "blackhole_feed_mode", AUTOFARM_BLACKHOLE_FEED_MODES, "auto")
+            if feed_mode == "manual":
+                self._log("AutoFarm 黑洞：三槽全部达标，手动 Feed 模式等待你手动点 Feed"
+                          "（不点击、不关闭 AutoFarm）")
+                return
             self._log("AutoFarm 黑洞：三槽全部达标，准备 Feed")
             status = self._stargazing_feed_black_hole()
             if status == "confirm_pending":
@@ -737,20 +899,25 @@ class AutoFarmScriptMixin:
             self._log("AutoFarm 黑洞：缺口槽位 %s 无法唯一识别资源名，本轮跳过不误切"
                       % "、".join(str(x) for x in unresolved))
             return
-        # 缺口顺序 star → vein；两星按槽 2、槽 3 顺序
-        for slot in resolved[1:3]:
-            if slot["cur"] < slot["need"]:
+        fill_order = self._af_cfg_choice(
+            name, "blackhole_fill_order", AUTOFARM_BLACKHOLE_FILL_ORDERS, "star_vein")
+        by_slot = {int(r["slot"]): r for r in resolved}
+        slot_order = (1, 2, 3) if fill_order == "vein_star" else (2, 3, 1)
+        for slot_num in slot_order:
+            slot = by_slot.get(slot_num)
+            if slot is None or slot["cur"] >= slot["need"]:
+                continue
+            if slot_num == 1:
+                self._log("AutoFarm 黑洞：槽 1 矿脉 %s 未达标（%s/%s），进入刷 Vein 流程"
+                          % (slot["name"], format_game_number(slot["cur"]),
+                             format_game_number(slot["need"])))
+                if self._af_apply_resource_stage("vein", slot["name"], "黑洞槽1"):
+                    self._record_hits(name, 1)
+            else:
                 star_name = slot["name"]
                 self._log("AutoFarm 黑洞：槽 %d 星 %s 未达标（%s/%s），走星星资源公共流程"
                           % (slot["slot"], star_name, format_game_number(slot["cur"]),
                              format_game_number(slot["need"])))
                 if self._af_star_resource_flow(star_name, config=True):
                     self._record_hits(name, 1)
-                return
-        vein = resolved[0]
-        if vein["cur"] < vein["need"]:
-            self._log("AutoFarm 黑洞：槽 1 矿脉 %s 未达标（%s/%s），进入刷 Vein 流程"
-                      % (vein["name"], format_game_number(vein["cur"]),
-                         format_game_number(vein["need"])))
-            if self._af_apply_resource_stage("vein", vein["name"], "黑洞槽1"):
-                self._record_hits(name, 1)
+            return
