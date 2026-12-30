@@ -24,7 +24,9 @@ from .base import RecognizerBase
 
 BLACKHOLE_MIN_MARGIN = 0.05
 _STAR_KEYS = {re.sub(r"[^a-z]", "", s.lower()): s for s in STAR_NAMES}
-_NUM_TOKEN_RE = re.compile(r"\d+(?:\.\d+)?(?:[a-zA-Z]+)?")
+_NUM_TOKEN_RE = re.compile(
+    r"\d+(?:\.\d+)?(?:[eE][+-]?\d+|[a-zA-Z]+)?"
+)
 
 
 def _star_name_from_text(text: str) -> str | None:

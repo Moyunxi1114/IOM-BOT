@@ -34,7 +34,11 @@ SCRIPT_SPECS = (
         badge_colors=("#FFE8D6", "#C7600F"),
         has_param_dialog=True, needs_root_named_template=False,
         non_prompt_shot_prefixes=("autofarm",), gap_once=False,
-        default_item={"enabled": False, "mode": "statue"},
+        default_item={
+            "enabled": False, "mode": "statue",
+            "stargaze_threshold_value": 1.0,
+            "stargaze_threshold_unit": "t",
+        },
     ),
     ScriptSpec(
         name="Card", branch="main", description="抽卡牌",

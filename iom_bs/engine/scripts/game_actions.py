@@ -873,6 +873,50 @@ class GameActionsMixin:
             lambda f: self._recognizer.currencies_tab_selected(f, tab_idx), 1.2)
         return bool(hit)
 
+    def _af_read_currencies_stars(self) -> tuple[list[dict] | None, str]:
+        """主界面顶栏矿车 → 只切 Stars 页签逐行 OCR 23 颗星（后 3 行可空白占位）。"""
+        if self._stop_flag.is_set() or self._round_invalid:
+            return None, "已中止"
+        if not self._ensure_main("AutoFarm"):
+            return None, "不在主界面"
+        opened = False
+        try:
+            if not self._af_open_currencies():
+                return None, "Currencies 弹窗未打开"
+            opened = True
+            if not self._af_select_currencies_tab(5):
+                return None, "Currencies 页签 6 切换失败"
+            rows = []
+            for _ in range(3):
+                frame = self._grab_checked(0.3)
+                cur = (self._recognizer.read_currencies_rows(frame, 5)
+                       if frame is not None else [])
+                if len(cur) > len(rows):
+                    rows = cur
+                elif cur:
+                    for idx, row in enumerate(cur):
+                        if (idx < len(rows) and rows[idx].get("value") is None
+                                and row.get("value") is not None):
+                            rows[idx] = row
+                need_retry = not rows
+                for idx, row in enumerate(rows):
+                    if row.get("value") is not None:
+                        continue
+                    raw = str(row.get("raw") or "").strip()
+                    if idx < 20 or raw:
+                        need_retry = True
+                        break
+                if not need_retry:
+                    break
+            if not rows:
+                return None, "Stars 页 OCR 无数据"
+            return rows, ""
+        finally:
+            if opened and not self._stop_flag.is_set() and not self._round_invalid:
+                self._af_close_currencies()
+                if self._page_state() != "main":
+                    self._back_to_main(quiet=True)
+
     def _af_read_currencies_lists(self) -> tuple[list[dict] | None, list[dict] | None, str]:
         """主界面顶栏矿车 → 页签 1 Veins / 页签 6 Stars 逐行 OCR 数量。"""
         if self._stop_flag.is_set() or self._round_invalid:

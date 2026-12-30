@@ -29,10 +29,13 @@ CURRENCIES_VEIN_NAMES = (
     "Warfront Vein", "Neon Vein", "Wonderland Vein", "Pirate Vein",
     "Arabian Vein", "Enchanted Vein",
 )
-CURRENCIES_STAR_NAMES = tuple(STAR_NAMES[:20])
+CURRENCIES_STAR_NAMES = tuple(STAR_NAMES)
 STATUE_COND_KINDS = ("bar", "bar", "bar", "star", "vein", "gems")
 
-_NUM_TOKEN_RE = re.compile(r"\d+(?:\.\d+)?(?:[a-zA-Z]+)?")
+# 支持 Standard 后缀、Scientific/Engineering（e/E±N）以及 No 完整数字
+_NUM_TOKEN_RE = re.compile(
+    r"\d+(?:\.\d+)?(?:[eE][+-]?\d+|[a-zA-Z]+)?"
+)
 
 
 def _norm_key(text: str) -> str:
@@ -224,12 +227,21 @@ class FarmRecognizer(RecognizerBase):
         if crop.size == 0:
             return None, ""
         gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-        big = cv2.resize(gray, (0, 0), fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
-        raw = str(self._rapid_ocr_rec(cv2.cvtColor(big, cv2.COLOR_GRAY2BGR)) or "")
-        raw = raw.replace(" ", "")
-        m = _NUM_TOKEN_RE.search(raw)
-        val = parse_game_number(m.group(0)) if m else None
-        return val, raw
+        # 实机 236_Currencies_StarsTab：3x 会把 25.3b 的 b 误读成 6，2x 全部正确；
+        # 优先 2x，解析失败再回退 3x。
+        raw = ""
+        for scale in (2, 3):
+            big = cv2.resize(gray, (0, 0), fx=scale, fy=scale,
+                             interpolation=cv2.INTER_CUBIC)
+            raw = str(self._rapid_ocr_rec(
+                cv2.cvtColor(big, cv2.COLOR_GRAY2BGR)) or "")
+            raw = raw.replace(" ", "")
+            clean = raw.replace(",", "")
+            m = _NUM_TOKEN_RE.search(clean)
+            val = parse_game_number(m.group(0)) if m else parse_game_number(clean)
+            if val is not None:
+                return val, raw
+        return None, raw
 
     def read_currencies_rows(self, frame, tab: int) -> list[dict]:
         """读取 Currencies 页签 0（Veins）或 5（Stars）的数量列表。

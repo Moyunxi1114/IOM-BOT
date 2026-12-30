@@ -175,6 +175,10 @@ def build_geometry(cfg):
         codes.get("interval_hours", 6) or 6)
     autofarm = scripts.get("AutoFarm") or {}
     items["AutoFarm"]["mode"] = str(autofarm.get("mode") or "statue")
+    items["AutoFarm"]["stargaze_threshold_value"] = float(
+        autofarm.get("stargaze_threshold_value", 1.0))
+    items["AutoFarm"]["stargaze_threshold_unit"] = str(
+        autofarm.get("stargaze_threshold_unit") or "t")
     return {"items": items}
 
 
@@ -385,9 +389,11 @@ MINECART_ROW_W = 762
 MINECART_VEIN_ROW_START = 6
 MINECART_VEIN_ROW_COUNT = 20
 MINECART_STAR_ROW_START = 1
-MINECART_STAR_ROW_COUNT = 20
+# Stars 页 1..23 行固定对应 Aries..Hydra；后 3 行未解锁时为空行占位
+MINECART_STAR_ROW_COUNT = 23
 MINECART_VEIN_VAL_X = (495, 700)
-MINECART_STAR_VAL_X = (400, 600)
+# 放宽右边界，避免 No 不缩写 / Scientific / Engineering 长数字被裁掉
+MINECART_STAR_VAL_X = (392, 760)
 
 CONSTRUCT_MENU_POS = (539, 1816)
 CONSTRUCT_ENTRY_POS = (600, 657)

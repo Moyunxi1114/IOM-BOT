@@ -9,7 +9,11 @@ from PySide6.QtWidgets import (
     QLabel, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from ...config import BOMB_NAMES, EVENT_MODE_LABELS
+from ...config import (
+    BOMB_NAMES, EVENT_MODE_LABELS,
+    STARGAZE_THRESHOLD_DEFAULT_UNIT, STARGAZE_THRESHOLD_DEFAULT_VALUE,
+)
+from ...game_json import GAME_NUMBER_UNIT_EXPONENTS
 from ...param_schema import (
     BOMB_QUEUE_MAX, INTERVAL_MAX_MINUTES, INTERVAL_MAX_SECONDS,
     INTERVAL_MIN_SECONDS, PARAM_SPECS,
@@ -29,9 +33,11 @@ AUTOFARM_MODE_LABELS = (
 )
 AUTOFARM_MODE_DESCRIPTIONS = {
     "statue": "按 Bar → Vein → Star 逐座补齐当前雕像；钻石不够自动切去黑洞。",
-    "stargaze": "从第一颗未满级星星开始刷星并自动升级；没有可升级星星时关闭。",
+    "stargaze": "打开 Currencies → Stars，从上到下选第一颗持有量低于阈值的星，"
+                "跟随 + Wish；全部达标后关闭。",
     "blackhole": "按 star → vein 补齐 3 列材料，三列都达标后自动 Feed 一次。",
 }
+_UNIT_SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 _PARAM_META = {
     "Drone": ("无人机：升级 / 买油 / 燃料", "D"),
     "Lootbug": ("清理 Lootbug", "L"),
@@ -551,7 +557,7 @@ class ScriptParamDialog(CardDialog):
     # ---- AutoFarm
 
     def _build_autofarm(self):
-        self.setMinimumWidth(540)
+        self.setMinimumWidth(580)
         # 运行模式
         card = self.add_card("运行模式")
         tip = _field_hint("改完下一轮生效", card)
@@ -579,6 +585,49 @@ class ScriptParamDialog(CardDialog):
 
         combo.currentIndexChanged.connect(lambda _i: _sync_desc())
         _sync_desc()
+
+        self.add_divider(card)
+        value_spec = PARAM_SPECS["AutoFarm"]["stargaze_threshold_value"]
+        unit_spec = PARAM_SPECS["AutoFarm"]["stargaze_threshold_unit"]
+        pair = QWidget(card)
+        pair_lay = QHBoxLayout(pair)
+        pair_lay.setContentsMargins(0, 0, 0, 0)
+        pair_lay.setSpacing(8)
+        value_spin = QDoubleSpinBox(pair)
+        value_spin.setRange(float(value_spec.lo), float(value_spec.hi))
+        value_spin.setDecimals(int(value_spec.decimals))
+        value_spin.setSingleStep(0.1)
+        try:
+            value = float(self._item.get(
+                "stargaze_threshold_value", STARGAZE_THRESHOLD_DEFAULT_VALUE))
+        except (TypeError, ValueError):
+            value = STARGAZE_THRESHOLD_DEFAULT_VALUE
+        value_spin.setValue(max(float(value_spec.lo),
+                                min(float(value_spec.hi), value)))
+        value_spin.setFixedWidth(104)
+        unit_combo = QComboBox(pair)
+        unit_combo.setFixedWidth(142)
+        for unit in unit_spec.choices:
+            exp = GAME_NUMBER_UNIT_EXPONENTS.get(unit)
+            exp_txt = str(exp).translate(_UNIT_SUPERSCRIPT) if exp is not None else "?"
+            unit_combo.addItem("%s（10%s）" % (unit, exp_txt), unit)
+        unit = str(self._item.get(
+            "stargaze_threshold_unit", STARGAZE_THRESHOLD_DEFAULT_UNIT) or
+            STARGAZE_THRESHOLD_DEFAULT_UNIT).strip().lower()
+        unit_idx = unit_combo.findData(unit)
+        if unit_idx < 0:
+            unit_idx = max(0, unit_combo.findData(STARGAZE_THRESHOLD_DEFAULT_UNIT))
+        unit_combo.setCurrentIndex(unit_idx)
+        pair_lay.addWidget(value_spin)
+        pair_lay.addWidget(unit_combo)
+        self.add_field_row(card, "观星达标阈值", pair,
+                           hint="所有星星共用；持有量 ≥ 阈值就跳过")
+        self._fields["stargaze_threshold_value"] = value_spin
+        self._fields["stargaze_threshold_unit"] = unit_combo
+        card.add(_field_hint(
+            "阈值只对观星模式生效：只跟随 + Wish，不点购买升级；"
+            "解锁 Vulpecula / Corvus / Hydra 后自动纳入。", card))
+
         # 当前记录
         rec_card = self.add_card("当前记录")
         self._af_clear_btn = QPushButton("清除记录", rec_card)

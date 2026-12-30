@@ -4,15 +4,21 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 
 from ... import diag
 from ...best_floor import recommend_for_target
-from ...config import AUTOFARM_MODES, AUTOFARM_STATE_PATH, BOMB_CELLS
-from ...game_json import DRONE_SUIT_NAMES, format_game_number, parse_game_number
+from ...config import (
+    AUTOFARM_MODES, AUTOFARM_STATE_PATH, BOMB_CELLS,
+    STARGAZE_THRESHOLD_DEFAULT_UNIT, STARGAZE_THRESHOLD_DEFAULT_VALUE,
+)
+from ...game_json import (
+    DRONE_SUIT_NAMES, format_game_number, game_unit_multiplier, parse_game_number,
+)
 from ...stargazing import load_stargazing_data, read_stargazing_progress
-from ...statues import StatueStep, load_statue_costs, plan_remaining_steps
+from ...statues import STAR_NAMES, StatueStep, load_statue_costs, plan_remaining_steps
 from ...vision import (
     AUTO_BOMB_BUTTON_POS, AUTO_BOMB_PANEL_TEMPLATE, AUTO_BOMB_PANEL_THRESHOLD,
     AUTO_BOMB_PANEL_TOGGLE,
@@ -200,6 +206,47 @@ def statue_step_from_raw(set_id: int, stage: str, raw_row: dict) -> StatueStep:
 
 
 _STAGE_CN = {"bar": "Bar", "vein": "Vein", "star": "Star", "gilded": "镀金"}
+# 当前账号前 20 颗星已解锁，Stars 列表第 21~23 行为未解锁占位（可空白）
+STARGAZE_ALWAYS_UNLOCKED_COUNT = 20
+
+
+def select_stargaze_target(rows: list[dict], threshold: float):
+    """按 Currencies Stars 顺序选第一颗当前持有量 < 阈值的已解锁星。
+
+    返回 (target_row_or_None, all_reached, err)。
+    空白行仅允许出现在末尾未解锁占位；非空但无法解析或前 20 行缺值都视为读取失败。
+    """
+    if not isinstance(rows, list) or len(rows) != len(STAR_NAMES):
+        return None, False, "星星行数异常（%s，应为 %d）" % (
+            len(rows) if isinstance(rows, list) else "非列表", len(STAR_NAMES))
+    target = None
+    unlocked = 0
+    for idx, row in enumerate(rows):
+        if not isinstance(row, dict):
+            return None, False, "第 %d 行星数据异常" % (idx + 1)
+        name = str(row.get("name") or STAR_NAMES[idx])
+        value = row.get("value")
+        raw = str(row.get("raw") or "").strip()
+        if value is None:
+            if raw:
+                return None, False, "第 %d 行 %s 数值解析失败（%r）" % (idx + 1, name, raw)
+            if idx < STARGAZE_ALWAYS_UNLOCKED_COUNT:
+                return None, False, "第 %d 行 %s 未读到数值" % (idx + 1, name)
+            continue
+        try:
+            num = float(value)
+        except (TypeError, ValueError):
+            return None, False, "第 %d 行 %s 数值类型异常" % (idx + 1, name)
+        if not math.isfinite(num) or num < 0:
+            return None, False, "第 %d 行 %s 数值非法" % (idx + 1, name)
+        unlocked += 1
+        if target is None and num < float(threshold):
+            target = dict(row, name=name)
+    if unlocked == 0:
+        return None, False, "未读到任何已解锁星星数值"
+    if target is not None:
+        return target, False, ""
+    return None, True, ""
 
 
 def _world_step_label(world: int, stage: str, step: int) -> str:
@@ -561,82 +608,75 @@ class AutoFarmScriptMixin:
         return bool(follow_ok or rot)
 
     def _autofarm_stargaze(self, name: str):
+        cfg = self._item_cfg(name)
+        try:
+            threshold_value = float(cfg.get(
+                "stargaze_threshold_value", STARGAZE_THRESHOLD_DEFAULT_VALUE))
+        except (TypeError, ValueError):
+            threshold_value = STARGAZE_THRESHOLD_DEFAULT_VALUE
+        threshold_unit = str(cfg.get(
+            "stargaze_threshold_unit", STARGAZE_THRESHOLD_DEFAULT_UNIT) or
+            STARGAZE_THRESHOLD_DEFAULT_UNIT).strip().lower()
+        mult = game_unit_multiplier(threshold_unit)
+        if not math.isfinite(threshold_value) or threshold_value <= 0 or mult is None:
+            self._log("AutoFarm 观星：阈值配置非法（%s %s），跳过本轮不关闭开关"
+                      % (threshold_value, threshold_unit))
+            self._note_skip(name, "观星阈值配置非法")
+            return
+        threshold = threshold_value * mult
+        threshold_label = "%.2f %s" % (threshold_value, threshold_unit)
+        rows, err = self._af_read_currencies_stars()
+        if rows is None:
+            self._log("AutoFarm 观星：Currencies Stars 列表读取失败：%s" % err)
+            self._note_skip(name, "Currencies 列表不可读")
+            return
+        target, all_reached, err = select_stargaze_target(rows, threshold)
+        if err:
+            self._log("AutoFarm 观星：Currencies Stars 列表数值异常：%s" % err)
+            self._note_skip(name, "Currencies 数值不可用")
+            return
+        if all_reached:
+            unlocked = sum(1 for r in rows if r.get("value") is not None)
+            self._log("AutoFarm 观星：全部已解锁星星达到阈值（阈值=%s，已解锁 %d 颗），"
+                      "自动关闭 AutoFarm 开关" % (threshold_label, unlocked))
+            self._disable_item(name)
+            return
+        target_label = str(target.get("name") or "")
+        try:
+            held = float(target.get("value"))
+        except (TypeError, ValueError):
+            held = 0.0
+        self._log("AutoFarm 观星：Currencies 选出目标 %s（持有 %s < 阈值 %s），"
+                  "只做跟随 + Wish，不点购买升级"
+                  % (target_label, format_game_number(held), threshold_label))
         data, _src = load_stargazing_data()
+        if not isinstance(data, dict):
+            data = {}
+        if not data.get("star_floors"):
+            self._log("AutoFarm 观星：stargazing_data 缺少 star_floors，Wish 将跳过选列")
         if not self._stargazing_enter("stars", "AutoFarm"):
             self._note_skip(name, "无法进入 Stargazing")
             return
-        card = None
-        target_label = None
+        follow_ok = False
+        rot = None
         try:
-            status, frame = self._stargazing_ensure_hide_maxed()
-            if status == "failed":
-                self._log("AutoFarm 观星：隐藏满级回顶/开关处理失败，跳过本轮")
+            if not self._stargazing_disable_hide_maxed():
+                self._log("AutoFarm 观星：关闭隐藏满级失败，跳过本轮不关闭开关")
                 self._note_skip(name, "隐藏满级开关失败")
                 return
-            if status == "all_maxed":
-                if not self._stargazing_disable_hide_maxed():
-                    self._log("AutoFarm 观星：全满级判定后取消隐藏满级失败，未能恢复完整列表")
-                frame = self._grab_checked(0.3) or frame
-                shot = self._recognizer.save_shot(frame, "AutoFarm stargaze all maxed", force=True)
-                self._log("AutoFarm 观星：已确认顶部且开启隐藏满级，恢复重试后仍无可见星卡，"
-                          "判定 20 颗已满级/无可升级，自动关闭 AutoFarm 开关%s"
-                          % ((" ｜ 截图：" + shot) if shot else ""))
-                self._disable_item(name)
-                return
-            if frame is None:
-                frame = self._grab_checked(0.3)
-            cards = self._recognizer.read_visible_star_cards(frame) if frame is not None else []
-            if not cards:
-                shot = self._recognizer.save_shot(
-                    frame, "AutoFarm stargaze empty cards", force=True)
-                self._log("AutoFarm 观星：隐藏满级处理后未读到可见星卡，跳过本轮不关闭开关%s"
-                          % ((" ｜ 截图：" + shot) if shot else ""))
-                self._note_skip(name, "星卡列表不可读")
-                return
-            top_card, frame, cards = self._stargazing_read_top_unmaxed_card()
-            if top_card is None:
-                shot = self._recognizer.save_shot(
-                    frame, "AutoFarm stargaze top slot unstable", force=True)
-                seen = "、".join("%s(y=%d)" % (c["name"], c["y_title"])
-                                 for c in (cards or [])) or "无"
-                self._log("AutoFarm 观星：隐藏满级后顶部槽位无稳定星卡（读到：%s），"
-                          "跳过本轮不改跟随/Wish%s"
-                          % (seen, (" ｜ 截图：" + shot) if shot else ""))
-                self._note_skip(name, "顶部星卡读取不稳定")
-                return
-            target_label = top_card["name"]
-            self._log("AutoFarm 观星：按隐藏满级后顶部第一张星卡选择 %s（y=%d）"
-                      % (target_label, top_card["y_title"]))
             card, last = self._stargazing_locate_star_card(target_label)
             if card is None:
-                frame = self._grab_checked(0.25)
-                cards = self._recognizer.read_visible_star_cards(frame) if frame is not None else []
-                if not cards:
-                    shot = self._recognizer.save_shot(
-                        last if last is not None else frame,
-                        "AutoFarm stargaze list vanished", force=True)
-                    self._log("AutoFarm 观星：定位目标 %s 时星卡列表异常不可见，"
-                              "跳过本轮不关闭开关%s"
-                              % (target_label, (" ｜ 截图：" + shot) if shot else ""))
-                    self._note_skip(name, "星卡列表异常")
-                    return
-                shot = self._recognizer.save_shot(last, "AutoFarm stargaze card miss", force=True)
+                shot = self._recognizer.save_shot(
+                    last, "AutoFarm stargaze card miss", force=True,
+                    detail={"star": target_label})
                 self._log("AutoFarm 观星：未定位到目标星卡 %s%s"
-                          % (target_label, (" ｜ 截图：" + shot) if shot else ""))
+                          % (target_label, diag.shot_suffix(shot)))
+                self._note_skip(name, "目标星卡未定位")
                 return
-            if card.get("buy_state") == "red":
-                bought = self._af_buy_located_star(card, target_label, 50)
-                if bought > 0:
-                    self._record_hits(name, 1)
-                return
-            self._log("AutoFarm 观星：%s 购买按钮=%s，转入刷星配置（跟随 + Wish）"
+            self._log("AutoFarm 观星：%s 购买按钮=%s，不点购买，转入跟随 + Wish"
                       % (target_label, card.get("buy_state")))
             follow_ok = self._stargazing_follow_located_card(card, target_label)
             rot = self._stargazing_apply_wish(target_label, data)
-            if self._stargazing_disable_hide_maxed():
-                self._log("AutoFarm 观星：跟随完成，已取消隐藏满级")
-            else:
-                self._log("AutoFarm 观星：跟随完成，取消隐藏满级失败")
         finally:
             self._stargazing_exit()
         drone_ok = self._af_apply_drone_template("star")

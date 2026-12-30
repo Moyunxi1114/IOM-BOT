@@ -10,11 +10,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import math
+
 from .config import (
     AUTOFARM_MODES, BOMB_NAMES, CODES_INTERVAL_MAX_HOURS,
     CODES_INTERVAL_MIN_HOURS, EVENT_MODES, GIFT_QUIET_MAX_MINUTES,
-    PAUSE_MINUTES_MAX, RELICS_AVG_MAX, RELICS_AVG_MIN, TOOL_RELICS,
-    default_config,
+    PAUSE_MINUTES_MAX, RELICS_AVG_MAX, RELICS_AVG_MIN, STARGAZE_THRESHOLD_DECIMALS,
+    STARGAZE_THRESHOLD_MAX, STARGAZE_THRESHOLD_MIN, STARGAZE_THRESHOLD_UNITS,
+    TOOL_RELICS, default_config,
 )
 from .script_registry import (
     GAP_ONLY_ITEMS, ITEM_NAMES, MAIN_ONLY_ITEMS, PARAM_SCRIPTS,
@@ -31,6 +34,13 @@ class IntField:
     lo: int
     hi: int
     step: int = 1
+
+
+@dataclass(frozen=True)
+class FloatField:
+    lo: float
+    hi: float
+    decimals: int = 2
 
 
 @dataclass(frozen=True)
@@ -54,7 +64,12 @@ INTERVAL_MAX_MINUTES = 720
 INTERVAL_MAX_SECONDS = 59
 
 PARAM_SPECS = {
-    "AutoFarm": {"mode": ChoiceField(tuple(AUTOFARM_MODES))},
+    "AutoFarm": {
+        "mode": ChoiceField(tuple(AUTOFARM_MODES)),
+        "stargaze_threshold_value": FloatField(
+            STARGAZE_THRESHOLD_MIN, STARGAZE_THRESHOLD_MAX, STARGAZE_THRESHOLD_DECIMALS),
+        "stargaze_threshold_unit": ChoiceField(tuple(STARGAZE_THRESHOLD_UNITS)),
+    },
     "Drone": {
         "upgrade": BoolField(),
         "buy_oil": BoolField(),
@@ -145,6 +160,17 @@ def _parse_field(label: str, field, raw):
             raise ValueError("%s 超出范围 %d–%d：%s"
                              % (label, field.lo, field.hi, raw))
         return value
+    if isinstance(field, FloatField):
+        try:
+            value = float(str(raw).strip())
+        except ValueError:
+            raise ValueError("%s 必须是数字：%r" % (label, raw))
+        if not math.isfinite(value):
+            raise ValueError("%s 必须是有限数字：%r" % (label, raw))
+        if not (field.lo <= value <= field.hi):
+            raise ValueError("%s 超出范围 %.2f–%.2f：%s"
+                             % (label, field.lo, field.hi, raw))
+        return round(value, field.decimals)
     if isinstance(field, ChoiceField):
         value = str(raw).strip()
         if value not in field.choices:

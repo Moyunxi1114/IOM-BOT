@@ -37,28 +37,43 @@ DRONE_SUIT_NAMES = tuple(name for name, _ in DRONE_SUITS)
 DRONE_SUIT_INDEX = {name: idx for idx, (name, _) in enumerate(DRONE_SUITS)}
 VOID_SUIT_NAME = "Void Suit"
 
-# 游戏大数字后缀（小写），按 10^3 递增（对齐 V3.4.6 Floors!AX 公式与游戏内 Standard 记法）
-_NUM_SUFFIXES = (
+# 游戏 Standard 记法 20 档标准后缀（小写），按 10^3 递增；
+# 对齐游戏 v2.2.66 字符串表：第 15、20 档实际为 qadc / nvdc。
+GAME_NUMBER_SUFFIXES = (
     "k", "m", "b", "t", "q", "qi", "sx", "sp", "oc", "no",
-    "dc", "udc", "ddc", "tdc", "qdc", "qidc", "sxdc", "spdc", "ocdc", "nodc",
+    "dc", "udc", "ddc", "tdc", "qadc", "qidc", "sxdc", "spdc", "ocdc", "nvdc",
 )
-_SUFFIX_MULT = {suf: 1000.0 ** (i + 1) for i, suf in enumerate(_NUM_SUFFIXES)}
-# Wiki W4 Gilded 表使用 qadc 作为 10^45（与 qdc 等价）
-_SUFFIX_MULT["qadc"] = 1000.0 ** 15
+GAME_NUMBER_UNIT_CHOICES = GAME_NUMBER_SUFFIXES
+GAME_NUMBER_UNIT_EXPONENTS = {
+    suf: 3 * (i + 1) for i, suf in enumerate(GAME_NUMBER_SUFFIXES)
+}
+_SUFFIX_MULT = {
+    suf: 1000.0 ** (i + 1) for i, suf in enumerate(GAME_NUMBER_SUFFIXES)
+}
+# 历史文档/旧数据里出现过的别名，只做读取兼容，不再作为标准表展示
+_SUFFIX_MULT["qdc"] = _SUFFIX_MULT["qadc"]
+_SUFFIX_MULT["nodc"] = _SUFFIX_MULT["nvdc"]
+# Standard / Scientific / Engineering 共用：支持逗号（No 记法）、可选正负指数、
+# 小数位（Extra Notation digits +0~+3）以及大小写后缀
 _NUM_RE = re.compile(
-    r"^\s*([+-]?\d+(?:\.\d+)?)\s*(?:[eE]\+?(\d+)|([a-zA-Z]+))?\s*$"
+    r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*"
+    r"(?:[eE]([+-]?\d+)|([a-zA-Z]+))?\s*$"
 )
+
+
+def game_unit_multiplier(unit) -> float | None:
+    """把游戏单位后缀（k..nvdc）换算为倍率；未知单位返回 None。"""
+    return _SUFFIX_MULT.get(str(unit or "").strip().lower())
 
 
 def parse_game_number(text) -> float | None:
-    """解析游戏大数字：支持纯数字、逗号分隔、科学计数法（1.23e12）及后缀（500m / 1.5qi）。"""
+    """解析游戏数字：兼容 Standard 后缀、Scientific/Engineering、No 完整数字与逗号。"""
     if isinstance(text, (int, float)) and not isinstance(text, bool):
         val = float(text)
         return val if math.isfinite(val) and val >= 0 else None
     raw = str(text or "").strip().replace(",", "").replace(" ", "")
     if not raw:
         return None
-    # OCR 常见轻度误读归一（仅在数字上下文里处理明显字符）
     m = _NUM_RE.match(raw)
     if not m:
         return None
@@ -68,15 +83,18 @@ def parse_game_number(text) -> float | None:
     exp_str = m.group(2)
     suf_str = m.group(3)
     if exp_str is not None:
-        val = float("%se%s" % (m.group(1), exp_str))
-        return val if math.isfinite(val) else None
+        try:
+            val = base * (10.0 ** int(exp_str))
+        except (OverflowError, ValueError):
+            return None
+        return val if math.isfinite(val) and val >= 0 else None
     if suf_str is not None:
         mult = _SUFFIX_MULT.get(suf_str.lower())
         if mult is None:
             return None
         val = base * mult
-        return val if math.isfinite(val) else None
-    return base if math.isfinite(base) else None
+        return val if math.isfinite(val) and val >= 0 else None
+    return base if math.isfinite(base) and base >= 0 else None
 
 
 def format_game_number(value: float | None) -> str:

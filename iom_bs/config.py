@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import re
 import shutil
@@ -18,6 +19,7 @@ import time
 from dataclasses import dataclass
 
 from . import CONFIG_VERSION
+from .game_json import GAME_NUMBER_UNIT_CHOICES
 from .script_registry import (
     GAP_ONLY_ITEMS, ITEM_NAMES, MAIN_ONLY_ITEMS, SCRIPT_SPECS,
 )
@@ -67,6 +69,13 @@ STATUE_STAGE_LABELS = {
     "platinized": "白金化 (Platinized)",
 }
 AUTOFARM_MODES = ("statue", "stargaze", "blackhole")
+# 观星达标阈值：数值与游戏单位后缀分开配置；默认 1.00 t（10^12）
+STARGAZE_THRESHOLD_DEFAULT_VALUE = 1.00
+STARGAZE_THRESHOLD_DEFAULT_UNIT = "t"
+STARGAZE_THRESHOLD_MIN = 0.01
+STARGAZE_THRESHOLD_MAX = 999.99
+STARGAZE_THRESHOLD_DECIMALS = 2
+STARGAZE_THRESHOLD_UNITS = tuple(GAME_NUMBER_UNIT_CHOICES)
 
 # ---------------------------------------------------------------- 脚本归属常量
 
@@ -383,6 +392,24 @@ def _merge_items(raw_items, defaults: dict, warnings: list) -> dict:
             if key == "mode":
                 value = user.get("mode")
                 if isinstance(value, str) and value in AUTOFARM_MODES:
+                    out[name][key] = value
+                elif value is not None:
+                    warnings.append("%s 取值未知，已回退默认值" % path)
+                continue
+            if key == "stargaze_threshold_value":
+                value = user.get(key)
+                if (isinstance(value, (int, float)) and not isinstance(value, bool)
+                        and math.isfinite(float(value))):
+                    out[name][key] = round(max(
+                        STARGAZE_THRESHOLD_MIN,
+                        min(STARGAZE_THRESHOLD_MAX, float(value))),
+                        STARGAZE_THRESHOLD_DECIMALS)
+                elif value is not None:
+                    warnings.append("%s 类型不符，已回退默认值" % path)
+                continue
+            if key == "stargaze_threshold_unit":
+                value = user.get(key)
+                if isinstance(value, str) and value in STARGAZE_THRESHOLD_UNITS:
                     out[name][key] = value
                 elif value is not None:
                     warnings.append("%s 取值未知，已回退默认值" % path)
