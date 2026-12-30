@@ -15,14 +15,16 @@ from ...config import (
     AUTOFARM_MODES, AUTOFARM_STARGAZE_SUBMODES,
     AUTOFARM_STATE_PATH, AUTOFARM_STATUE_GEMS_FALLBACKS, BOMB_CELLS,
     STARGAZE_THRESHOLD_DEFAULT_UNIT, STARGAZE_THRESHOLD_DEFAULT_VALUE,
+    STATUE_STAGES,
 )
 from ...game_json import (
     DRONE_SUIT_NAMES, format_game_number, game_unit_multiplier, parse_game_number,
 )
 from ...stargazing import load_stargazing_data, read_stargazing_progress
 from ...statues import (
-    STAR_NAMES, StatueStep, load_statue_costs, plan_remaining_steps,
-    statue_progress_view,
+    STAR_NAMES, STAGE_TO_LEVEL, STATUE_SETS, STATUE_STAGE_WORDS, StatueStep,
+    detect_active_statue_set, load_statue_costs, plan_remaining_steps,
+    read_all_statue_progress, statue_progress_view,
 )
 from ...vision import (
     AUTO_BOMB_BUTTON_POS, AUTO_BOMB_PANEL_TEMPLATE, AUTO_BOMB_PANEL_THRESHOLD,
@@ -210,6 +212,25 @@ def statue_step_from_raw(set_id: int, stage: str, raw_row: dict) -> StatueStep:
     )
 
 
+def find_statue_step_for_conditions(conditions: list[dict], costs: dict,
+                                    stats: dict | None = None) -> StatueStep | None:
+    """按界面 6 格需求在当前已解锁雕像组内匹配步骤（W1→W3→W4，normal→gilded→platinized）。"""
+    if isinstance(stats, dict) and stats:
+        worlds = int(float(stats.get("worlds_unlocked", 1) or 1))
+        candidates = [
+            (p.set_id, STAGE_TO_LEVEL.get(p.max_stage, 3))
+            for p in read_all_statue_progress(stats, costs) if p.world <= worlds
+        ]
+    else:
+        candidates = [(sid, len(STATUE_STAGES)) for sid, _w, _label in STATUE_SETS]
+    for set_id, max_lv in candidates:
+        for stage in STATUE_STAGES[:max_lv]:
+            row = find_statue_row_for_conditions(conditions, set_id, stage, costs)
+            if row is not None:
+                return statue_step_from_raw(set_id, stage, row)
+    return None
+
+
 _STAGE_CN = {"bar": "Bar", "vein": "Vein", "star": "Star", "gilded": "镀金"}
 _STAGE_CN = {
     "bar": "Bar", "vein": "Vein", "star": "Star",
@@ -261,6 +282,45 @@ def select_stargaze_target(rows: list[dict], threshold: float):
     if target is not None:
         return target, False, ""
     return None, True, ""
+
+
+def currency_unlock_rows_error(rows: list[dict], expected_count: int) -> str:
+    """校验 Currencies 数值行：已解锁行是连续有值前缀，其后空白为未解锁占位。
+
+    返回空串表示通过，否则为错误原因；行数必须等于 expected_count。
+    """
+    if not isinstance(rows, list) or len(rows) != int(expected_count):
+        return "行数异常（%s，应为 %d）" % (
+            len(rows) if isinstance(rows, list) else "非列表", int(expected_count))
+    for idx, row in enumerate(rows):
+        if not isinstance(row, dict):
+            return "第 %d 行数据异常" % (idx + 1)
+    last_val_idx = max(
+        (idx for idx, row in enumerate(rows) if row.get("value") is not None),
+        default=-1)
+    if last_val_idx < 0:
+        return "未读到任何已解锁数值"
+    for idx, row in enumerate(rows):
+        name = str(row.get("name") or ("第 %d 行" % (idx + 1)))
+        value = row.get("value")
+        raw = str(row.get("raw") or "").strip()
+        if idx > last_val_idx:
+            if raw:
+                return "第 %d 行 %s 数值解析失败（%r）" % (idx + 1, name, raw)
+            continue
+        if value is None:
+            if raw:
+                return "第 %d 行 %s 数值解析失败（%r）" % (idx + 1, name, raw)
+            return "第 %d 行 %s 未读到数值" % (idx + 1, name)
+        if isinstance(value, bool):
+            return "第 %d 行 %s 数值类型异常" % (idx + 1, name)
+        try:
+            num = float(value)
+        except (TypeError, ValueError):
+            return "第 %d 行 %s 数值类型异常" % (idx + 1, name)
+        if not math.isfinite(num) or num < 0:
+            return "第 %d 行 %s 数值非法" % (idx + 1, name)
+    return ""
 
 
 def _world_step_label(world: int, stage: str, step: int) -> str:
@@ -458,12 +518,18 @@ class AutoFarmScriptMixin:
                 save_autofarm_state(state)
                 self._log("AutoFarm 雕像：旧等待记录与当前 Game JSON 进度不一致，已清除")
         steps = None
+        active_prog = None
         if stats:
-            _prog, steps, warn = plan_remaining_steps(stats, "gilded", 9, costs)
+            active_prog = detect_active_statue_set(stats, costs)
+            _prog, steps, warn = plan_remaining_steps(
+                stats, active_prog.max_stage, 9, costs)
             if warn:
                 self._log("AutoFarm 雕像：%s" % warn)
             if not steps:
-                self._log("AutoFarm 雕像：W4 9 座镀金已完成，自动关闭 AutoFarm 开关")
+                self._log("AutoFarm 雕像：W%d 9 座%s已完成，自动关闭 AutoFarm 开关"
+                          % (active_prog.world,
+                             STATUE_STAGE_WORDS.get(active_prog.max_stage,
+                                                    active_prog.max_stage)))
                 self._disable_item(name)
                 return
         else:
@@ -478,31 +544,29 @@ class AutoFarmScriptMixin:
         if wait and wait.get("status") == "ready_notified":
             rec_raw = find_raw_statue_row(costs, wait.get("set"), wait.get("stage"), wait.get("step"))
             if rec_raw is not None and statue_row_matches_conditions(conds, rec_raw):
+                wait_world = {sid: w for sid, w, _label in STATUE_SETS}.get(
+                    int(wait.get("set") or 0), step.world if step else 0)
                 self._log("AutoFarm 雕像：仍在等待用户手动点 Gild Statue（%s），本轮跳过"
-                          % _world_step_label(4, str(wait.get("stage") or "gilded"),
+                          % _world_step_label(wait_world, str(wait.get("stage") or "gilded"),
                                               int(wait.get("step") or 0)))
                 return
             state["statue_wait"] = None
             save_autofarm_state(state)
             self._log("AutoFarm 雕像：检测到用户已手动 Gild（条件区需求推进），清除达标记录继续下一座")
-            # 缓存可能还没刷新：优先用界面条件重新匹配成本表当前步骤
-            row = find_statue_row_for_conditions(conds, 3, "gilded", costs)
-            if row is not None:
-                step = statue_step_from_raw(3, "gilded", row)
+            # 缓存可能还没刷新：优先用界面条件重新匹配成本表当前步骤（可跨阶段/跨组）
+            step = find_statue_step_for_conditions(conds, costs, stats) or step
         if step is None:
-            row = find_statue_row_for_conditions(conds, 3, "gilded", costs)
-            if row is not None:
-                step = statue_step_from_raw(3, "gilded", row)
+            step = find_statue_step_for_conditions(conds, costs, stats)
         if step is None:
             self._log("AutoFarm 雕像：界面条件与成本表无法匹配，本轮跳过")
             return
         raw_row = find_raw_statue_row(costs, step.set_id, step.stage, step.step)
         if raw_row is not None and not statue_row_matches_conditions(conds, raw_row):
-            match_row = find_statue_row_for_conditions(conds, step.set_id, step.stage, costs)
-            if match_row is not None:
-                self._log("AutoFarm 雕像：界面需求与缓存步骤不一致，按界面匹配到第 %d 座"
-                          % int(match_row.get("step") or 0))
-                step = statue_step_from_raw(step.set_id, step.stage, match_row)
+            match_step = find_statue_step_for_conditions(conds, costs, stats)
+            if match_step is not None:
+                self._log("AutoFarm 雕像：界面需求与缓存步骤不一致，按界面匹配到 %s"
+                          % match_step.label)
+                step = match_step
             else:
                 self._log("AutoFarm 雕像：界面需求与成本表不一致，以界面读数为准继续")
         label = _world_step_label(step.world, step.stage, step.step)

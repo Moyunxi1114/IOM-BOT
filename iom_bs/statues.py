@@ -60,7 +60,7 @@ class StatueStep:
 
     @property
     def label(self) -> str:
-        st_name = _STATUE_STAGE_WORDS.get(self.stage, self.stage)
+        st_name = STATUE_STAGE_WORDS.get(self.stage, self.stage)
         return "W%d %s第 %d 座" % (self.world, st_name, self.step)
 
 
@@ -77,9 +77,12 @@ class StatueSetProgress:
     max_stage: str               # set1/set2 为 "platinized"，set3 视成本表通常为 "gilded"
 
 
+STATUE_STAGE_WORDS = {"normal": "建造", "gilded": "镀金", "platinized": "白金化"}
+
+
 @dataclass(frozen=True)
 class StatueProgressView:
-    """W4 雕像进度卡的纯逻辑视图；wait 仅在匹配当前下一座时保留。"""
+    """当前活跃雕像组的进度卡纯逻辑视图；wait 仅在匹配当前下一座时保留。"""
     set_id: int
     world: int
     normal_done: int
@@ -89,6 +92,8 @@ class StatueProgressView:
     next_step: int
     next_label: str
     wait: dict | None
+    platinized_done: int = 0
+    max_stage: str = "gilded"
 
     @property
     def all_done(self) -> bool:
@@ -375,29 +380,27 @@ def _make_step(set_id: int, stage: str, raw_row: dict) -> StatueStep:
     )
 
 
-_STATUE_STAGE_WORDS = {"normal": "建造", "gilded": "镀金", "platinized": "白金化"}
-
-
 def statue_progress_view(stats: dict, costs_data: dict,
                          wait: dict | None = None) -> StatueProgressView | None:
-    """生成 W4（set_id=3）雕像进度视图，并校验 statue_wait 是否匹配当前下一座。
+    """生成当前活跃雕像组（W1/W3/W4）的进度视图，并校验 statue_wait 是否匹配当前下一座。
 
-    W4 按「9 座建造 → 9 座镀金」口径；stats 为空/非法返回 None。
+    当前组按 detect_active_statue_set 定位；进度依次为建造 → 镀金 → 白金化
+    （封顶到该组 max_stage，W4 通常为 gilded）。stats 为空/非法返回 None。
     仅当 wait 的 set/stage/step 与当前下一座完全一致时保留 wait，否则返回 None。
     """
     if not isinstance(stats, dict) or not stats:
         return None
-    prog = next((p for p in read_all_statue_progress(stats, costs_data)
-                 if p.set_id == 3), None)
-    if prog is None:
-        return None
+    prog = detect_active_statue_set(stats, costs_data)
+    max_lv = STAGE_TO_LEVEL.get(prog.max_stage, 3)
     if prog.normal_done < 9:
         next_stage, next_step = "normal", prog.normal_done + 1
-    elif prog.gilded_done < 9:
+    elif max_lv >= 2 and prog.gilded_done < 9:
         next_stage, next_step = "gilded", prog.gilded_done + 1
+    elif max_lv >= 3 and prog.platinized_done < 9:
+        next_stage, next_step = "platinized", prog.platinized_done + 1
     else:
         next_stage, next_step = "", 0
-    next_label = ("%s第 %d 座" % (_STATUE_STAGE_WORDS[next_stage], next_step)
+    next_label = ("%s第 %d 座" % (STATUE_STAGE_WORDS[next_stage], next_step)
                   if next_stage else "")
     valid_wait = None
     if next_stage and isinstance(wait, dict):
@@ -407,15 +410,16 @@ def statue_progress_view(stats: dict, costs_data: dict,
         except (TypeError, ValueError):
             w_set, w_step = 0, 0
         if (str(wait.get("status") or "") in ("waiting_gems", "ready_notified")
-                and w_set == 3
+                and w_set == prog.set_id
                 and str(wait.get("stage") or "") == next_stage
                 and w_step == next_step):
             valid_wait = dict(wait)
     return StatueProgressView(
-        set_id=3, world=4,
+        set_id=prog.set_id, world=prog.world,
         normal_done=prog.normal_done, gilded_done=prog.gilded_done, total=9,
         next_stage=next_stage, next_step=next_step, next_label=next_label,
-        wait=valid_wait,
+        wait=valid_wait, platinized_done=prog.platinized_done,
+        max_stage=prog.max_stage,
     )
 
 

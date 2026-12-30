@@ -804,7 +804,9 @@ class ScriptParamDialog(CardDialog):
         self._af_statue_status.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         right_lay.addWidget(self._af_statue_status)
-        rec_card.add(_field_row_widget(rec_card, "W4 雕像", right_box))
+        statue_row = _field_row_widget(rec_card, "当前雕像", right_box)
+        self._af_statue_row_label = statue_row.findChild(QLabel, "FieldKey")
+        rec_card.add(statue_row)
 
         combo.currentIndexChanged.connect(lambda _i: self._af_sync_view())
         for seg in (self._af_statue_fallback, self._af_stargaze_submode,
@@ -854,6 +856,16 @@ class ScriptParamDialog(CardDialog):
             return "{:,}".format(int(round(gems)))
         return ("%.3f" % gems).rstrip("0").rstrip(".")
 
+    @staticmethod
+    def _af_statue_progress_text(view) -> str:
+        parts = ["建造 %d/%d" % (view.normal_done, view.total),
+                 "镀金 %d/%d" % (view.gilded_done, view.total)]
+        if getattr(view, "max_stage", "") == "platinized":
+            parts.append("白金化 %d/%d" % (getattr(view, "platinized_done", 0), view.total))
+        if view.all_done:
+            parts.append("已全部完成")
+        return " · ".join(parts)
+
     def _af_refresh_records(self):
         from ...config import AUTOFARM_STATE_PATH, GAME_JSON_PATH
         from ...engine.scripts.autofarm import load_autofarm_state
@@ -865,23 +877,22 @@ class ScriptParamDialog(CardDialog):
         state = load_autofarm_state(AUTOFARM_STATE_PATH)
         view = statue_progress_view(stats, costs, state.get("statue_wait"))
         if view is None:
+            if self._af_statue_row_label is not None:
+                self._af_statue_row_label.setText("当前雕像")
             self._af_statue_title.setText("进度待同步")
             self._af_statue_status.setText("暂无 Game JSON")
             self._af_statue_status.setVisible(True)
             self._af_valid_wait = None
             self._af_clear_btn.setEnabled(False)
             return
+        if self._af_statue_row_label is not None:
+            self._af_statue_row_label.setText("W%d 雕像" % int(view.world))
         self._af_valid_wait = view.wait
+        self._af_statue_title.setText(self._af_statue_progress_text(view))
         if view.all_done:
-            self._af_statue_title.setText(
-                "建造 %d/%d · 镀金 %d/%d · 已全部完成"
-                % (view.normal_done, view.total, view.gilded_done, view.total))
             self._af_statue_status.setText("")
             self._af_statue_status.setVisible(False)
         else:
-            self._af_statue_title.setText(
-                "建造 %d/%d · 镀金 %d/%d"
-                % (view.normal_done, view.total, view.gilded_done, view.total))
             wait = view.wait
             if wait and wait.get("status") == "waiting_gems":
                 status = "%s · 材料已齐，还差 %s 钻石" % (

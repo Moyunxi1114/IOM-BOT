@@ -32,6 +32,8 @@ from ...vision import (
     STATS_ENTRY_POS, STATS_EXPORT_POS, STATS_MENU_POS, STATS_SCROLL_END,
     STATS_SCROLL_START, STATS_SCROLL_TIMES,
 )
+from ..recognizers.farm import CURRENCIES_VEIN_NAMES
+from .autofarm import currency_unlock_rows_error
 
 _WORLD_FLOOR_START = {1: 1, 2: 43, 3: 73, 4: 103}
 
@@ -926,38 +928,49 @@ class GameActionsMixin:
                     self._back_to_main(quiet=True)
 
     def _af_read_currencies_lists(self) -> tuple[list[dict] | None, list[dict] | None, str]:
-        """主界面顶栏矿车 → 页签 1 Veins / 页签 6 Stars 逐行 OCR 数量。"""
+        """主界面顶栏矿车 → 页签 1 Veins / 页签 6 Stars 逐行 OCR 数量。
+
+        两者都按「最后一个有值行前的连续有值段 = 已解锁前缀，其后空白行 = 未解锁占位」
+        校验，最多补读 3 帧；校验不通过时返回失败，不拿半截数据反查。
+        """
         if self._stop_flag.is_set() or self._round_invalid:
             return None, None, "已中止"
         if not self._ensure_main("AutoFarm"):
             return None, None, "不在主界面"
         opened = False
+
+        def _read_checked(tab: int, expected: int, label: str):
+            rows: list[dict] = []
+            for _ in range(3):
+                frame = self._grab_checked(0.3)
+                cur = self._recognizer.read_currencies_rows(frame, tab) if frame is not None else []
+                if len(cur) > len(rows):
+                    rows = cur
+                elif cur:
+                    for idx, row in enumerate(cur):
+                        if (idx < len(rows) and rows[idx].get("value") is None
+                                and row.get("value") is not None):
+                            rows[idx] = row
+                if rows and not currency_unlock_rows_error(rows, expected):
+                    return rows, ""
+            if not rows:
+                return None, "%s 页 OCR 无数据" % label
+            return None, currency_unlock_rows_error(rows, expected) or ("%s 页 OCR 异常" % label)
+
         try:
             if not self._af_open_currencies():
                 return None, None, "Currencies 弹窗未打开"
             opened = True
             if not self._af_select_currencies_tab(0):
                 return None, None, "Currencies 页签 1 切换失败"
-            frame = self._grab_checked(0.3)
-            veins = self._recognizer.read_currencies_rows(frame, 0) if frame is not None else []
-            if not veins or any(x["value"] is None for x in veins):
-                retry = self._grab_checked(0.3)
-                if retry is not None:
-                    veins2 = self._recognizer.read_currencies_rows(retry, 0)
-                    missing = sum(1 for x in veins2 if x["value"] is None)
-                    if not veins or missing < sum(1 for x in veins if x["value"] is None):
-                        veins = veins2
+            veins, verr = _read_checked(0, len(CURRENCIES_VEIN_NAMES), "Veins")
+            if veins is None:
+                return None, None, "Veins 页 %s" % verr
             if not self._af_select_currencies_tab(5):
                 return None, None, "Currencies 页签 6 切换失败"
-            frame = self._grab_checked(0.3)
-            stars = self._recognizer.read_currencies_rows(frame, 5) if frame is not None else []
-            if not stars or any(x["value"] is None for x in stars):
-                retry = self._grab_checked(0.3)
-                if retry is not None:
-                    stars2 = self._recognizer.read_currencies_rows(retry, 5)
-                    missing = sum(1 for x in stars2 if x["value"] is None)
-                    if not stars or missing < sum(1 for x in stars if x["value"] is None):
-                        stars = stars2
+            stars, serr = _read_checked(5, len(STAR_NAMES), "Stars")
+            if stars is None:
+                return None, None, "Stars 页 %s" % serr
             return veins, stars, ""
         finally:
             if opened and not self._stop_flag.is_set() and not self._round_invalid:

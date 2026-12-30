@@ -8,6 +8,7 @@ import re
 import cv2
 import numpy as np
 
+from ...best_floor import list_veins
 from ...game_json import DRONE_SUIT_NAMES, parse_game_number
 from ...statues import STAR_NAMES
 from ...vision import (
@@ -22,12 +23,11 @@ from ...vision import (
 )
 from .base import RecognizerBase
 
-CURRENCIES_VEIN_NAMES = (
-    "Stone Vein", "Magma Vein", "Virtual Vein", "Space Vein", "Cloud Vein",
-    "Atomic Vein", "Deepsea Vein", "Beach Vein", "Valley Vein", "Jungle Vein",
-    "Volcano Vein", "Jurassic Vein", "Roman Vein", "Industrial Vein",
-    "Warfront Vein", "Neon Vein", "Wonderland Vein", "Pirate Vein",
-    "Arabian Vein", "Enchanted Vein",
+# 矿脉名与顺序来自 data\best_floor_data.json（21 条），UI 显示名 "Deep Sea Vein" 写作 "Deepsea Vein"
+_VEIN_UI_ALIASES = {"Deep Sea Vein": "Deepsea Vein"}
+CURRENCIES_VEIN_NAMES = tuple(
+    _VEIN_UI_ALIASES.get(str(v.get("name") or ""), str(v.get("name") or ""))
+    for v in list_veins()
 )
 CURRENCIES_STAR_NAMES = tuple(STAR_NAMES)
 STATUE_COND_KINDS = ("bar", "bar", "bar", "star", "vein", "gems")
