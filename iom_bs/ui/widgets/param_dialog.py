@@ -622,12 +622,6 @@ class ScriptParamDialog(CardDialog):
         combo.setCurrentIndex(idx if idx >= 0 else 0)
         self._fields["pick_mode"] = combo
         self.add_field_row(card, "拾取模式", combo)
-        self.add_divider(card)
-        quiet_spec = specs["gift_quiet_minutes"]
-        gift = self._make_spin("gift_quiet_minutes", quiet_spec.lo, quiet_spec.hi,
-                               " 分", quiet_spec.step)
-        self.add_field_row(card, "gift 沉寂时间", gift,
-                           hint="发现一次 gift 后这么多分钟内不再重复点")
 
     def _build_codes(self):
         card = self.add_card("检查频率")

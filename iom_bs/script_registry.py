@@ -104,8 +104,7 @@ SCRIPT_SPECS = (
         badge_colors=("#FFF2DC", "#C77700"),
         has_param_dialog=True, needs_root_named_template=False,
         non_prompt_shot_prefixes=("eventgift",), gap_once=False,
-        default_item={"enabled": True, "pick_mode": "resource_gift",
-                      "gift_quiet_minutes": 90},
+        default_item={"enabled": True, "pick_mode": "resource_gift"},
     ),
     ScriptSpec(
         name="Arcanist", branch="gap", description="奥术师资源切换",

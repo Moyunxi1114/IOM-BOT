@@ -3,7 +3,7 @@
 
 坐标、区域、等待秒数、内部阈值固定写在本文件（build_geometry）；
 config.json 只提供常用可调项（启用开关、min_fill、drift_threshold、
-炸弹队列、Obelisk 长按/冷却、Event 模式与 gift 沉寂时间等）。
+炸弹队列、Obelisk 长按/冷却、Event 模式等）。
 """
 
 from __future__ import annotations
@@ -130,7 +130,7 @@ def _fixed_geometry():
         },
         "Event": {
             "action": "event_farm", "mode": "resource_gift",
-            "gift_rest_minutes": 90, "threshold": 0.75, "cooldown": 0.0,
+            "threshold": 0.75, "cooldown": 0.0,
             "entry": [1000, 1210], "fight": [140, 1668],
             "bands": [[232, 450, 372, 1512], [710, 450, 848, 1512]],
             "scales": [0.92, 1.0, 1.08], "tap_gap": 0.45,
@@ -169,7 +169,6 @@ def build_geometry(cfg):
     event = scripts.get("Event") or {}
     pick = str(event.get("pick_mode") or "resource_gift")
     items["Event"]["mode"] = pick if pick in EVENT_MODES else "resource_gift"
-    items["Event"]["gift_rest_minutes"] = int(event.get("gift_quiet_minutes", 90))
     codes = scripts.get(CODES_ITEM) or {}
     items[CODES_ITEM]["interval_hours"] = int(
         codes.get("interval_hours", 6) or 6)

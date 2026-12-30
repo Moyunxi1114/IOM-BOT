@@ -123,8 +123,6 @@ EVENT_MODE_SPECS = (
 )
 EVENT_MODES = tuple(mode for mode, _ in EVENT_MODE_SPECS)
 EVENT_MODE_LABELS = dict(EVENT_MODE_SPECS)
-GIFT_QUIET_DEFAULT_MINUTES = 90
-GIFT_QUIET_MAX_MINUTES = 1440
 
 # 工具页小工具关键词（tools 节）
 TOOL_RELICS = "relics_refresh"
@@ -364,13 +362,6 @@ def _merge_items(raw_items, defaults: dict, warnings: list) -> dict:
                     out[name][key] = value
                 elif value is not None:
                     warnings.append("%s 取值未知，已回退默认值" % path)
-                continue
-            if key == "gift_quiet_minutes":
-                value = user.get("gift_quiet_minutes")
-                if isinstance(value, int) and not isinstance(value, bool):
-                    out[name][key] = max(1, min(GIFT_QUIET_MAX_MINUTES, value))
-                elif value is not None:
-                    warnings.append("%s 类型不符，已回退默认值" % path)
                 continue
             if key == "min_fill":
                 value = user.get("min_fill")

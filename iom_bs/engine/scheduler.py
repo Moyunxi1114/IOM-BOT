@@ -44,9 +44,7 @@ from .scripts import (
     FounderLootfrogScriptMixin, GameActionsMixin, LootbugScriptMixin,
     ObeliskScriptMixin, SequenceScriptMixin, StoreScriptMixin,
 )
-from .scripts.event import (
-    EVENT_GIFT_CHECK_INTERVAL, GapReason, event_mode, gift_rest_minutes,
-)
+from .scripts.event import GapReason, event_mode
 from .state import MainRoundState, RunState
 from .tools import RelicsToolMixin
 
@@ -166,8 +164,6 @@ class Engine(
         self._codes_ready_at = 0.0
         # AutoFarm Game JSON 下次同步时间（monotonic）；启动时从缓存 next_update_at 恢复
         self._game_json_ready_at = 0.0
-        # gift 模式拾取成功后的沉寂截止时间；每次开始运行（新 Engine）清零
-        self._gift_ready_at = 0.0
         self._cur_name = None
         self._cur_since = 0.0
         self._step_fail = ""
@@ -1108,7 +1104,7 @@ class Engine(
         event_ran = False
         event_enter = True
         event_miss = 0
-        gift_next_at = 0.0
+        gift_checked = False
         other_ready = partial(self._gap_other_ready, deadline, pause_base,
                               templates, last_run, next_check, once_done)
         idle_logged = False
@@ -1188,61 +1184,40 @@ class Engine(
             if EVENT_ITEM in enabled:
                 event_item = self._item_cfg(EVENT_ITEM)
                 if event_mode(event_item) == "gift":
-                    # 拾取成功后按设置的沉寂时间休息；未拾取则本次间隔内每 5 分钟复查
-                    now = time.monotonic()
-                    if now < self._gift_ready_at or now < gift_next_at:
-                        if self._tool_can_start(deadline, pause_base):
-                            def gift_yield():
-                                return (gap_due()
-                                        or time.monotonic() >= max(
-                                            self._gift_ready_at, gift_next_at))
-                            self._run_gap_tool(deadline, pause_base, gift_yield)
-                            if self._stop_flag.is_set() or self._round_invalid:
-                                break
-                            continue
-                        if not self._gap_short_wait(deadline, pause_base):
+                    # 每段执行间隔只查一次 gift：查完本段空档不再进活动页
+                    if not gift_checked:
+                        checked, got = self._run_event_gift_check(event_item)
+                        if checked:
+                            gift_checked = True
+                            event_ran = True
+                            event_total += got
+                            if got:
+                                self.hits[EVENT_ITEM] += got
+                                self._hit(EVENT_ITEM, self.hits[EVENT_ITEM])
+                            self._log("Event gift 本段间隔检查完成：拾取 %d 个"
+                                      % got)
+                        elif not self._gap_wait(3.0):
                             break
                         continue
-                    checked, got = self._run_event_gift_check(event_item)
-                    if checked:
+                else:
+                    reason, event_enter, event_miss, got, ran = self._run_event_filler(
+                        event_item, deadline, pause_base, event_enter, event_miss,
+                        other_ready, self._gap_event_active)
+                    event_total += got
+                    if ran:
                         event_ran = True
-                        event_total += got
-                        if got:
-                            rest_secs = gift_rest_minutes(event_item) * 60.0
-                            self.hits[EVENT_ITEM] += got
-                            self._hit(EVENT_ITEM, self.hits[EVENT_ITEM])
-                            self._gift_ready_at = time.monotonic() + rest_secs
-                            ready_at = time.strftime(
-                                "%H:%M",
-                                time.localtime(time.time() + rest_secs))
-                            self._log("Event gift 已拾取，沉寂 %d 分钟（%s 后再检查）"
-                                      % (int(rest_secs // 60), ready_at))
-                        else:
-                            gift_next_at = (time.monotonic()
-                                            + EVENT_GIFT_CHECK_INTERVAL)
-                            self._log("Event gift 检查完成，未拾取到 gift，%d 分钟后再次检查"
-                                      % int(EVENT_GIFT_CHECK_INTERVAL // 60))
-                    elif not self._gap_wait(3.0):
-                        break
-                    continue
-                reason, event_enter, event_miss, got, ran = self._run_event_filler(
-                    event_item, deadline, pause_base, event_enter, event_miss,
-                    other_ready, self._gap_event_active)
-                event_total += got
-                if ran:
-                    event_ran = True
-                if reason == GapReason.OTHER_READY:
-                    if not self._back_to_main(quiet=True):
-                        if self._stop_flag.is_set() or self._round_invalid:
-                            break
-                    event_enter = True
-                    event_miss = 0
-                    continue
-                if reason == GapReason.INACTIVE:
-                    continue
-                break
+                    if reason == GapReason.OTHER_READY:
+                        if not self._back_to_main(quiet=True):
+                            if self._stop_flag.is_set() or self._round_invalid:
+                                break
+                        event_enter = True
+                        event_miss = 0
+                        continue
+                    if reason == GapReason.INACTIVE:
+                        continue
+                    break
 
-            # 没启用 Event：空闲时先跑小工具，否则短切片等待其他脚本冷却或下一次检查
+            # 没启用 Event 或 gift 本段已检查完：空闲时先跑小工具，否则短切片等待
             if self._tool_can_start(deadline, pause_base):
                 self._run_gap_tool(deadline, pause_base, gap_due)
                 if self._stop_flag.is_set() or self._round_invalid:
@@ -1283,7 +1258,6 @@ class Engine(
             self._log("脚本注册表检查：%s" % issue)
         for issue in param_schema_issues():
             self._log("参数 schema 检查：%s" % issue)
-        self._restore_gift_rest()
         self._restore_codes_gate()
         self._restore_game_json_gate()
         templates, missing = load_templates()

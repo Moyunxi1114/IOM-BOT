@@ -1,25 +1,16 @@
 # -*- coding: utf-8 -*-
-"""Event 脚本流程：进活动战斗页点 Fight、扫描资源点拾取；空档持续填充与 gift 沉寂。"""
+"""Event 脚本流程：进活动战斗页点 Fight、扫描资源点拾取；空档持续填充与 gift 单次检查。"""
 from __future__ import annotations
 
 from enum import StrEnum
-import math
-import os
 import time
 
-from ...config import EVENT_ITEM, EVENT_MODES, LOGS_DIR
+from ...config import EVENT_ITEM, EVENT_MODES
 from ...vision import EVENT_ENTRY_POS, find_event_points, load_event_templates, prepare_templates
 
 
 # Event 运行模式与 config.EVENT_MODES 同名：gift 只捡 gift；
 # snowflake_resource_gift 先占位，等雪花模板补上后再开放
-# gift 模式未拾取到 gift 时在同一执行间隔内的复查间隔
-EVENT_GIFT_CHECK_INTERVAL = 300.0
-# gift 模式拾取成功后沉寂时长默认值（分钟）；Event 设置里可改 items.Event.gift_rest_minutes
-GIFT_REST_DEFAULT_MINUTES = 90
-GIFT_REST_MAX_MINUTES = 1440
-# 启动时反向扫描日志尾部找最近一次 gift 拾取记录的最大读取字节数
-GIFT_LOG_TAIL_BYTES = 512 * 1024
 
 
 class GapReason(StrEnum):
@@ -37,32 +28,8 @@ def event_mode(item):
     return mode if mode in EVENT_MODES else "resource_gift"
 
 
-def gift_rest_minutes(item):
-    """返回 gift 模式沉寂分钟数；缺失或非法按默认 90，限制在 1–1440。"""
-    try:
-        value = int((item or {}).get("gift_rest_minutes", GIFT_REST_DEFAULT_MINUTES))
-    except (TypeError, ValueError):
-        return GIFT_REST_DEFAULT_MINUTES
-    return max(1, min(GIFT_REST_MAX_MINUTES, value))
-
-
-def _iter_log_lines_reversed(path, max_bytes=GIFT_LOG_TAIL_BYTES):
-    """从日志文件尾部反向逐行读取（最多读尾部 max_bytes 字节）。"""
-    try:
-        with open(path, "rb") as fh:
-            fh.seek(0, os.SEEK_END)
-            size = fh.tell()
-            pos = max(0, size - max_bytes)
-            fh.seek(pos)
-            data = fh.read(size - pos)
-    except OSError:
-        return
-    for raw in reversed(data.splitlines()):
-        yield raw.decode("utf-8", errors="replace")
-
-
 class EventScriptMixin:
-    """Event 脚本流程：进活动战斗页点 Fight、扫描资源点拾取；空档持续填充与 gift 沉寂。"""
+    """Event 脚本流程：进活动战斗页点 Fight、扫描资源点拾取；空档持续填充与 gift 单次检查。"""
 
     def _open_event_page(self, name, item, rounds=3):
         """确保进到活动战斗页并按一次 Fight 开新一波。
@@ -199,7 +166,7 @@ class EventScriptMixin:
         """gift 模式单次检查：进活动页点 Fight，只捡 gift，随后回主界面。
 
         返回 (是否真正执行了检查, 拾取 gift 数)；前台校验失败不算已检查，
-        不进入冷却，稍后重试。
+        由调度在本段空档稍后重试；每段执行间隔只做一次成功检查。
         """
         if not self._recovery.guard_foreground(EVENT_ITEM):
             return False, 0
@@ -211,45 +178,6 @@ class EventScriptMixin:
             return True, got
         self._back_to_main(quiet=True)
         return True, got
-
-    def _find_last_gift_pickup(self):
-        """从最近日志（今天、昨天）反向找最后一条 gift 拾取记录的墙钟时间戳。"""
-        logs_dir = LOGS_DIR
-        if not os.path.isdir(logs_dir):
-            logs_dir = LOGS_DIR
-        now = time.time()
-        for offset in (0, 1):
-            day = time.strftime("%Y%m%d", time.localtime(now - offset * 86400))
-            path = os.path.join(logs_dir, "run-%s.log" % day)
-            if not os.path.isfile(path):
-                continue
-            for line in _iter_log_lines_reversed(path):
-                if ("已拾取" not in line or "gift" not in line
-                        or "Event" not in line):
-                    continue
-                if len(line) < 21 or line[0] != "[" or line[20] != "]":
-                    continue
-                try:
-                    return time.mktime(
-                        time.strptime(line[1:20], "%Y-%m-%d %H:%M:%S"))
-                except ValueError:
-                    continue
-        return None
-
-    def _restore_gift_rest(self):
-        """启动时按日志里最后一次 gift 拾取恢复剩余沉寂时间（按时长配置算）。"""
-        ts = self._find_last_gift_pickup()
-        if ts is None:
-            return
-        rest_secs = gift_rest_minutes(self._item_cfg(EVENT_ITEM)) * 60.0
-        elapsed = time.time() - ts
-        if elapsed < 0 or elapsed >= rest_secs:
-            return
-        remain = rest_secs - elapsed
-        self._gift_ready_at = time.monotonic() + remain
-        self._log("读取日志：上次 gift 拾取在 %s，继续沉寂 %d 分钟"
-                  % (time.strftime("%H:%M", time.localtime(ts)),
-                     int(math.ceil(remain / 60.0))))
 
     def _run_event(self, name, item, enter=True):
         """活动：确保进到活动战斗页（见 _open_event_page）→ 扫左右两列资源点逐个点掉。"""
