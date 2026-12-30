@@ -188,6 +188,10 @@ class Engine(
         self._gap_notes = {}
         # 本空档内 Obelisk 成功完成次数（_run_gap_cycle 入口清零，供空档小结）
         self._obelisk_gap_done = 0
+        # AutoFarm 主循环轮次冷却：还需跳过的轮数（内存态，重启归零；关→开开关清零）
+        # _autofarm_ran_round_no = 实际运行轮的本轮序号（state.rounds，0 起），用于轮作废重来时不吃 CD
+        self._autofarm_cd_left = 0
+        self._autofarm_ran_round_no = -1
         engine_cfg = config.get("engine") or {}
         self._state = RunState(shot_dir=CARD_SHOT_DIR,
                                adb_serial=str(engine_cfg.get("adb_serial") or ""))
@@ -245,6 +249,8 @@ class Engine(
         with self._lock:
             prev_enabled = bool((((self._cfg.get("tools") or {}).get(TOOL_RELICS)
                                   or {}).get("enabled")))
+            prev_af = bool((((self._cfg.get("items") or {}).get("AutoFarm")
+                             or {}).get("enabled", True)))
             self._cfg = cfg
             self._order = order
             self._gap_order = gap_order
@@ -252,6 +258,12 @@ class Engine(
             if tool.get("enabled") and not prev_enabled:
                 # 用户重新打开工具开关（关→开）：清掉上一轮达标/出错标记，重新待跑
                 self._tools_done.discard(TOOL_RELICS)
+            now_af = bool((((cfg.get("items") or {}).get("AutoFarm")
+                            or {}).get("enabled", True)))
+            if now_af and not prev_af:
+                # 用户重新打开 AutoFarm 开关（关→开）：清掉轮次冷却，下一轮即可运行
+                self._autofarm_cd_left = 0
+                self._autofarm_ran_round_no = -1
 
     # ---------- 命令队列（EnginePort）：界面只投递，引擎在检查点消费 ----------
     def submit(self, command: EngineCommand):
@@ -1368,6 +1380,20 @@ class Engine(
         self._round_hits_base = sum(self.hits.values())
         self._round_gift_base = int(self._state.get("gift_total", 0) or 0)
         self._round_skips = {}
+        with self._lock:
+            af_active = ("AutoFarm" in self._order
+                         and bool(((self._cfg.get("items") or {}).get("AutoFarm")
+                                   or {}).get("enabled", True)))
+        if self._autofarm_cd_left > 0 and af_active:
+            # AutoFarm 轮次冷却中：本轮直接跳过它（不占队列；冷却轮数在轮结束时递减）
+            state.done.add("AutoFarm")
+            if state.rounds == self._autofarm_ran_round_no:
+                # 本轮作废重来（state.rounds 未增）：刚跑过的那轮不重复跑、也不吃 CD
+                self._note_skip("AutoFarm", "本轮已跑")
+                self._log("AutoFarm 本轮已跑过，重来不重复执行")
+            else:
+                self._note_skip("AutoFarm", "CD 剩 %d 轮" % self._autofarm_cd_left)
+                self._log("AutoFarm 冷却中（剩余 %d 轮），本轮跳过" % self._autofarm_cd_left)
         self._recovery.reset_freeze()
         self._cur_name = None
         self._clear_gap(phase="main", last_error="",
@@ -1382,6 +1408,10 @@ class Engine(
         """收尾一轮并执行间隔；返回 False 表示该停了。当前版本固定无限循环。"""
         # 每一轮入口都无条件清零冻结计数，不让上一轮的残留带进下一轮
         self._recovery.reset_freeze()
+        # 冷却轮数递减：运行轮（含其作废重来）不扣，其余轮结束各扣 1 轮
+        if (self._autofarm_cd_left > 0
+                and state.rounds != self._autofarm_ran_round_no):
+            self._autofarm_cd_left -= 1
         state.rounds += 1
         self._state_update(rounds_completed=state.rounds)
         self._set_current(None, None)

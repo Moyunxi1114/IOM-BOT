@@ -20,6 +20,8 @@ from ...vision import (
 from ..recognizers.stargazing import resolve_blackhole_slots
 
 AUTOFARM_STATE_SCHEMA = 1
+# 主循环轮次冷却：AutoFarm 运行轮之后跳过的轮数（含运行轮每 4 轮跑 1 次）
+AUTOFARM_ROUND_COOLDOWN = 3
 
 DRONE_TEMPLATE_INDICES = {
     "bar": (1, 6, 7, 9, 10),
@@ -219,6 +221,9 @@ class AutoFarmScriptMixin:
         if not self._ensure_main("AutoFarm"):
             self._note_skip(name, "不在主界面")
             return self._finish_action(name, done)
+        # 真正开跑的这一轮起算轮次冷却：接下来 AUTOFARM_ROUND_COOLDOWN 轮跳过 AutoFarm
+        self._autofarm_ran_round_no = int(self._state.get("rounds_completed", 0) or 0)
+        self._autofarm_cd_left = AUTOFARM_ROUND_COOLDOWN
         try:
             self._maybe_sync_game_json_before_round()
         except Exception as exc:
