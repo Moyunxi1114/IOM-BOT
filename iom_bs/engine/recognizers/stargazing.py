@@ -14,7 +14,8 @@ from ...vision import (
     BLACKHOLE_LOOKUP_MAX_ERROR, STARGAZING_BLACK_HOLE_FEED_BOX,
     STARGAZING_BLACK_HOLE_TEXT_BOXES, STARGAZING_ROTATION_BOXES,
     STARGAZING_WISH_BOX, STARGAZING_WISH_RED_MIN, STAR_BUY_BOX_REL,
-    STAR_BUY_GREEN_MIN, STAR_BUY_RED_MIN, STAR_FOLLOW_DY, STAR_FOLLOW_X,
+    STAR_BUY_GREEN_MIN, STAR_BUY_RED_MIN, STAR_CARD_VISIBLE_BAND,
+    STAR_FOLLOW_DY, STAR_FOLLOW_X,
     STAR_HEADER_SCAN_BOX, STAR_HIDE_CHECK_BOX, STAR_HIDE_WHITE_MIN,
     STAR_HIDE_WHITE_OFF_MAX,
 )
@@ -227,7 +228,8 @@ class StargazingRecognizer(RecognizerBase):
                 "name": name,
                 "index": STAR_INDEX[name],
                 "y_title": y_name,
-                "fully_visible": 460 <= y_name <= 1180,
+                "fully_visible": (STAR_CARD_VISIBLE_BAND[0] <= y_name
+                                  <= STAR_CARD_VISIBLE_BAND[1]),
                 "follow_pos": (STAR_FOLLOW_X, y_name + STAR_FOLLOW_DY),
                 "follow_state": self.star_follow_state(frame, y_name),
                 "buy_pos": (820, buy_y),

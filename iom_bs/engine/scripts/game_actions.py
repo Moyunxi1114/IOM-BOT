@@ -21,8 +21,11 @@ from ...vision import (
     FLOOR_BTN_POS, FLOOR_CLOSE_POS, FLOOR_GRID_DY, FLOOR_GRID_X,
     FLOOR_GRID_Y0, FLOOR_WORLD_POS,
     MINECART_CLOSE_POS, MINECART_ENTRY_POS,
+    STAR_CARD_STEP, STAR_CARD_VISIBLE_BAND, STAR_SCROLL_CALIBRATION,
+    STAR_SCROLL_MIN_CONTENT_PX, STAR_SCROLL_TARGET_BOTTOM_Y,
+    STAR_SCROLL_TARGET_TOP_Y,
     STARGAZING_BLACK_HOLE_FEED_POS, STARGAZING_ENTRY_POS,
-    STARGAZING_MENU_POS, STARGAZING_SCROLL_DOWN, STARGAZING_SCROLL_UP,
+    STARGAZING_MENU_POS, STARGAZING_SCROLL_UP,
     STARGAZING_TAB_POS, STARGAZING_WISH_POS,
     STARGAZING_WISH_ROTATION_POS, STAR_HIDE_CHECK_POS, STAR_HIDE_MENU_POS,
     STAR_TOP_TITLE_BAND,
@@ -31,6 +34,61 @@ from ...vision import (
 )
 
 _WORLD_FLOOR_START = {1: 1, 2: 43, 3: 73, 4: 103}
+
+
+def plan_star_scroll(want_idx: int, cards: list[dict]) -> tuple[str | None, float]:
+    """按当前可见星卡与目标索引估算滚动方向及列表内容位移（像素）。"""
+    if not cards:
+        return None, 0.0
+    target = next((c for c in cards if c.get("index") == want_idx), None)
+    if target is not None:
+        if target.get("fully_visible"):
+            return None, 0.0
+        y = float(target.get("y_title", 0))
+        if y < STAR_CARD_VISIBLE_BAND[0]:
+            return "up", max(STAR_SCROLL_MIN_CONTENT_PX,
+                             STAR_SCROLL_TARGET_TOP_Y - y)
+        return "down", max(STAR_SCROLL_MIN_CONTENT_PX,
+                           y - STAR_SCROLL_TARGET_BOTTOM_Y)
+    min_card = min(cards, key=lambda c: int(c.get("index", 0)))
+    max_card = max(cards, key=lambda c: int(c.get("index", 0)))
+    if want_idx < int(min_card["index"]):
+        away = int(min_card["index"]) - int(want_idx)
+        est_y = float(min_card["y_title"]) - away * STAR_CARD_STEP
+        return "up", max(STAR_SCROLL_MIN_CONTENT_PX,
+                         STAR_SCROLL_TARGET_TOP_Y - est_y)
+    if want_idx > int(max_card["index"]):
+        away = int(want_idx) - int(max_card["index"])
+        est_y = float(max_card["y_title"]) + away * STAR_CARD_STEP
+        return "down", max(STAR_SCROLL_MIN_CONTENT_PX,
+                           est_y - STAR_SCROLL_TARGET_BOTTOM_Y)
+    return None, 0.0
+
+
+def star_scroll_gesture(direction: str, content_px: float):
+    """把内容位移换算为基于实机标定表的滑动起止点与时长。"""
+    table = STAR_SCROLL_CALIBRATION[direction]
+    if content_px <= table[0][1]:
+        finger, dur = table[0][0], table[0][2]
+    elif content_px >= table[-1][1]:
+        finger, dur = table[-1][0], table[-1][2]
+    else:
+        finger, dur = table[-1][0], table[-1][2]
+        for (f0, c0, t0), (f1, c1, t1) in zip(table, table[1:]):
+            if content_px <= c1:
+                ratio = (content_px - c0) / max(1e-6, c1 - c0)
+                finger = f0 + (f1 - f0) * ratio
+                dur = t0 + (t1 - t0) * ratio
+                break
+    if direction == "down":
+        cy = 925.0
+        start = (540, int(round(cy + finger / 2.0)))
+        end = (540, int(round(cy - finger / 2.0)))
+    else:
+        cy = 1000.0
+        start = (540, int(round(cy - finger / 2.0)))
+        end = (540, int(round(cy + finger / 2.0)))
+    return start, end, round(dur, 3)
 
 
 def floor_to_world_and_pos(floor: int) -> tuple[int, tuple[int, int]]:
@@ -582,15 +640,19 @@ class GameActionsMixin:
         self._af_close_star_hide_menu()
         return True
 
+    def _af_star_scroll(self, direction: str, content_px: float) -> bool:
+        start, end, dur = star_scroll_gesture(direction, content_px)
+        return self._af_swipe(start, end, duration=dur, settle=0.42)
+
     def _stargazing_locate_star_card(self, star_name: str, *,
-                                      max_scrolls: int = 10):
-        """Stars 页滚动定位目标星卡（返回 (card, frame)）。"""
+                                      max_scrolls: int = 24):
+        """Stars 页从当前屏按索引双向定位目标星卡（返回 (card, frame)）。"""
         want_idx = STAR_INDEX.get(star_name)
         if want_idx is None:
             return None, None
         last = None
         prev_sig = None
-        blank_streak = 0
+        blank_recovery = 0
         for _ in range(max_scrolls):
             if self._stop_flag.is_set() or self._round_invalid:
                 return None, last
@@ -598,41 +660,57 @@ class GameActionsMixin:
             if frame is None:
                 return None, last
             last = frame
-            cards = self._recognizer.read_visible_star_cards(frame)
-            for c in cards:
-                if c["name"] == star_name:
-                    if c["fully_visible"]:
-                        return c, frame
-                    self._af_swipe((540, 1250), (540, 900), duration=0.28, settle=0.4)
-                    frame2 = self._grab_checked(0.3)
-                    if frame2 is not None:
-                        for c2 in self._recognizer.read_visible_star_cards(frame2):
-                            if c2["name"] == star_name:
-                                return c2, frame2
-                    return c, frame
+            cards = self._recognizer.read_visible_star_cards(frame) or []
             if not cards:
-                blank_streak += 1
-                if blank_streak <= 2:
-                    # 滑过头空白：反滑恢复
-                    self._af_swipe(STARGAZING_SCROLL_UP[0], STARGAZING_SCROLL_UP[1],
-                                   duration=0.32, settle=0.45)
+                # 先不移动，连续取帧排除过渡动画 / 单帧 OCR 漏读
+                for _retry in range(3):
+                    if self._stop_flag.is_set() or self._round_invalid:
+                        return None, last
+                    if not self._sleep(0.12):
+                        return None, last
+                    frame2 = self._grab_checked(0.2)
+                    if frame2 is None:
+                        continue
+                    frame = frame2
+                    last = frame2
+                    cards = self._recognizer.read_visible_star_cards(frame2) or []
+                    if cards:
+                        break
+                if not cards:
+                    # 持续空白：按列表越界到底空白区反向滑回（最多 4 次）
+                    if blank_recovery >= 4:
+                        return None, last
+                    blank_recovery += 1
+                    if not self._af_star_scroll("up", 9999.0):
+                        return None, last
+                    prev_sig = None
                     continue
-                return None, last
-            blank_streak = 0
+            blank_recovery = 0
             sig = tuple((c["name"], c["y_title"]) for c in cards)
             if prev_sig == sig:
                 return None, last
             prev_sig = sig
-            min_vis = min(c["index"] for c in cards)
-            max_vis = max(c["index"] for c in cards)
-            if want_idx < min_vis:
-                self._af_swipe(STARGAZING_SCROLL_UP[0], STARGAZING_SCROLL_UP[1],
-                               duration=0.34, settle=0.45)
-            elif want_idx > max_vis:
-                self._af_swipe(STARGAZING_SCROLL_DOWN[0], STARGAZING_SCROLL_DOWN[1],
-                               duration=0.35, settle=0.5)
-            else:
-                self._af_swipe((540, 1250), (540, 900), duration=0.28, settle=0.4)
+            target = next((c for c in cards if c["name"] == star_name), None)
+            if target is not None and target.get("fully_visible"):
+                return target, frame
+            direction, content_px = plan_star_scroll(want_idx, cards)
+            if direction is None:
+                # 目标索引落在可见区间内但 OCR 漏读：补帧重读，不盲目滚动
+                for _retry in range(2):
+                    if self._stop_flag.is_set() or self._round_invalid:
+                        return None, last
+                    if not self._sleep(0.12):
+                        return None, last
+                    frame2 = self._grab_checked(0.2)
+                    if frame2 is None:
+                        continue
+                    last = frame2
+                    for c in self._recognizer.read_visible_star_cards(frame2) or []:
+                        if c["name"] == star_name and c.get("fully_visible"):
+                            return c, frame2
+                return None, last
+            if not self._af_star_scroll(direction, content_px):
+                return None, last
         return None, last
 
     def _stargazing_follow_located_card(self, card: dict, star_name: str) -> bool:

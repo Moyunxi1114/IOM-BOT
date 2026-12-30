@@ -537,9 +537,6 @@ class AutoFarmScriptMixin:
             if not self._stargazing_disable_hide_maxed():
                 self._log("AutoFarm 星星流程：关闭隐藏满级失败，跳过")
                 return False
-            if not self._af_scroll_stars_to_top():
-                self._log("AutoFarm 星星流程：关闭隐藏满级后回顶校验失败，跳过")
-                return False
             card, last = self._stargazing_locate_star_card(star_name)
             if card is None:
                 shot = self._recognizer.save_shot(

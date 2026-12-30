@@ -417,7 +417,6 @@ STARGAZING_ROTATION_BOXES = {
     k: (v[0] - 42, v[1] - 32, v[0] + 42, v[1] + 32)
     for k, v in STARGAZING_WISH_ROTATION_POS.items()
 }
-STARGAZING_SCROLL_DOWN = ((540, 1400), (540, 450))
 STARGAZING_SCROLL_UP = ((540, 450), (540, 1550))
 STAR_HIDE_MENU_POS = (94, 158)
 STAR_HIDE_CHECK_POS = (113, 296)
@@ -426,6 +425,16 @@ STAR_HIDE_WHITE_MIN = 0.10
 STAR_HIDE_WHITE_OFF_MAX = 0.05
 STAR_HEADER_SCAN_BOX = (380, 420, 680, 1620)
 STAR_TOP_TITLE_BAND = (545, 650)  # 顶部槽位星名 OCR 中心 y（实测 Aries 598 / Draco 597）
+STAR_CARD_STEP = 488              # 相邻星卡标题纵向步距（UI 元素表实测）
+STAR_CARD_VISIBLE_BAND = (460, 1180)  # 星名中心 y 落入该区间才算整卡可见
+STAR_SCROLL_TARGET_TOP_Y = 560    # 向上找回时把目标星名带到该 y（留足顶部余量）
+STAR_SCROLL_TARGET_BOTTOM_Y = 1100  # 向下找回时把目标星名带到该 y（留足底部余量）
+STAR_SCROLL_MIN_CONTENT_PX = 60.0
+# 2026-12-30 实机标定：(手指滑动像素, 列表内容位移像素, 时长秒)
+STAR_SCROLL_CALIBRATION = {
+    "down": ((160, 64, 0.28), (320, 139, 0.30), (640, 308, 0.32), (950, 578, 0.34)),
+    "up": ((160, 57, 0.28), (320, 144, 0.30), (640, 353, 0.32), (1100, 591, 0.34)),
+}
 STAR_FOLLOW_X = 164
 STAR_FOLLOW_DY = 313
 STAR_BUY_X = 820
