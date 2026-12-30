@@ -409,6 +409,11 @@ STARGAZING_TAB_POS = {
 STARGAZING_WISH_POS = (124, 313)
 STARGAZING_WISH_BOX = (78, 274, 170, 352)
 STARGAZING_WISH_RED_MIN = 0.15
+# Wish 弹窗展开标志：Current Floor 青色文字区（基准 1080×1920，2026-12-30 实机量取）。
+# 实机青字占比：弹窗展开 0.017~0.077、弹窗关闭/星卡页 0.000；弹窗关闭时 Stars 页
+# “All Star Multi”的 Maxed 绿按钮落在 D/E 列框内，不能再用 A~E 列框红绿判弹窗。
+STARGAZING_WISH_FLOOR_BOX = (386, 408, 700, 450)
+STARGAZING_WISH_FLOOR_CYAN_MIN = 0.005
 STARGAZING_WISH_ROTATION_POS = {
     "A": (478, 506), "B": (578, 506), "C": (678, 506),
     "D": (778, 506), "E": (878, 506),

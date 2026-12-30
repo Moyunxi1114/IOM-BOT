@@ -13,7 +13,8 @@ from ...statues import STAR_INDEX, STAR_NAMES
 from ...vision import (
     BLACKHOLE_LOOKUP_MAX_ERROR, STARGAZING_BLACK_HOLE_FEED_BOX,
     STARGAZING_BLACK_HOLE_TEXT_BOXES, STARGAZING_ROTATION_BOXES,
-    STARGAZING_WISH_BOX, STARGAZING_WISH_RED_MIN, STAR_BUY_BOX_REL,
+    STARGAZING_WISH_BOX, STARGAZING_WISH_FLOOR_BOX,
+    STARGAZING_WISH_FLOOR_CYAN_MIN, STARGAZING_WISH_RED_MIN, STAR_BUY_BOX_REL,
     STAR_BUY_GREEN_MIN, STAR_BUY_RED_MIN, STAR_CARD_VISIBLE_BAND,
     STAR_FOLLOW_DY, STAR_FOLLOW_X,
     STAR_HEADER_SCAN_BOX, STAR_HIDE_CHECK_BOX, STAR_HIDE_WHITE_MIN,
@@ -148,12 +149,24 @@ class StargazingRecognizer(RecognizerBase):
         return "unknown"
 
     def wish_popup_open(self, frame) -> bool:
-        """Wish 弹窗：A~E 任一列按钮为红/绿底即视为展开。"""
-        for col in STARGAZING_ROTATION_BOXES:
-            red, green = self._btn_ratios(frame, STARGAZING_ROTATION_BOXES[col])
-            if max(red, green) >= 0.25:
-                return True
-        return False
+        """Wish 弹窗展开判定：Current Floor 青色文字在框内占比达阈值。
+
+        不看 A~E 列按钮框的红/绿：弹窗关闭时 Stars 页 “All Star Multi” 的绿色
+        Maxed 按钮落在 D/E 框内，会把关闭态误判为已展开且当前列=D。
+        """
+        if frame is None or frame.size == 0:
+            return False
+        x1, y1, x2, y2 = self._viewport.xyxy(STARGAZING_WISH_FLOOR_BOX, frame.shape[:2])
+        if x2 <= x1 or y2 <= y1:
+            return False
+        patch = frame[y1:y2, x1:x2]
+        if patch.size == 0:
+            return False
+        b = patch[:, :, 0].astype(np.int16)
+        g = patch[:, :, 1].astype(np.int16)
+        r = patch[:, :, 2].astype(np.int16)
+        cyan = (r < 90) & (g > 180) & (b > 180)
+        return float(cyan.mean()) >= STARGAZING_WISH_FLOOR_CYAN_MIN
 
     def wish_active_column(self, frame) -> str | None:
         """返回 Wish 弹窗当前绿色激活列 A~E；无绿列（解锁态）返回 None。"""
