@@ -17,7 +17,7 @@ from ...stargazing import ROTATION_KEYS
 from ...statues import STAR_INDEX, STAR_NAMES
 from ...vision import (
     CONSTRUCT_ENTRY_POS, CONSTRUCT_MENU_POS, CONSTRUCT_STATUES_POS,
-    DRONE_ENTRY_POS, DRONE_MENU_POS, DRONE_SUITS_TAB_POS,
+    DRONE_ENTRY_POS, DRONE_MENU_POS, DRONE_SUITS_SCROLL_TOP, DRONE_SUITS_TAB_POS,
     FLOOR_BTN_POS, FLOOR_CLOSE_POS, FLOOR_GRID_DY, FLOOR_GRID_X,
     FLOOR_GRID_Y0, FLOOR_WORLD_POS,
     MINECART_CLOSE_POS, MINECART_ENTRY_POS,
@@ -360,6 +360,19 @@ class GameActionsMixin:
             if frame is None:
                 return False
             current = self._recognizer.read_drone_suits_equipped(frame)
+            # Suits 页会保留上次滚动位置（网格在页面最顶端）：读不到白条时先拖回顶部再读
+            for _ in range(3):
+                if current:
+                    break
+                if not self._af_swipe(DRONE_SUITS_SCROLL_TOP[0],
+                                      DRONE_SUITS_SCROLL_TOP[1],
+                                      duration=0.32, settle=0.45):
+                    break
+                grabbed = self._grab_checked(0.3)
+                if grabbed is None:
+                    break
+                frame = grabbed
+                current = self._recognizer.read_drone_suits_equipped(frame)
             want_set = set(want)
             cur_set = set(current)
             if cur_set == want_set:

@@ -457,10 +457,22 @@ class AutoFarmScriptMixin:
         last_frame = frame
         try:
             state = self._recognizer.read_auto_bomb_state(frame)
+            selected = False
             if state not in ("running", "stopped"):
-                self._af_auto_bomb_fail(
-                    frame, target, stage_label, "Stop/Auto 按钮状态未知（%s）" % state)
-                return False
+                # 面板刚打开且尚未选炸弹时左上角 Stop/Auto 不显示（如游戏进程重开后首次打开面板）：
+                # 先点目标炸弹格选中，等按钮出现后再按红/绿态继续
+                self._af_click(pos)
+                selected = True
+                hit, frame = self._poll_frame(
+                    lambda f: self._recognizer.read_auto_bomb_state(f) in ("running", "stopped"),
+                    1.2)
+                last_frame = frame
+                state = self._recognizer.read_auto_bomb_state(frame)
+                if not hit:
+                    self._af_auto_bomb_fail(
+                        frame, target, stage_label,
+                        "选中目标炸弹后 Stop/Auto 按钮状态未知（%s）" % state)
+                    return False
 
             def toggle_to(expect: str):
                 last = frame
@@ -472,7 +484,8 @@ class AutoFarmScriptMixin:
                         return True, last
                 return False, last
 
-            self._af_click(pos)
+            if not selected:
+                self._af_click(pos)
             if state == "running":
                 ok, last_frame = toggle_to("stopped")
                 if not ok:

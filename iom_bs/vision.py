@@ -479,6 +479,7 @@ DRONE_SUIT_DY = 128
 DRONE_SUIT_W = 192
 DRONE_SUIT_H = 128
 DRONE_SUIT_EQUIPPED_WHITE_MIN = 0.80
+DRONE_SUITS_SCROLL_TOP = ((540, 500), (540, 1450))  # 手指下拖回顶，收回保留的滚动偏移
 
 
 def event_shape_key(name):
