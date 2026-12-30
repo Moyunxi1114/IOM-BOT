@@ -638,7 +638,7 @@ class ScriptParamDialog(CardDialog):
     # ---- AutoFarm
 
     def _build_autofarm(self):
-        self.setMinimumWidth(580)
+        self.setFixedSize(580, 407)
         specs = PARAM_SPECS["AutoFarm"]
 
         def initial_choice(key: str, default: str) -> str:
@@ -646,7 +646,7 @@ class ScriptParamDialog(CardDialog):
             value = str(self._item.get(key) or default)
             return value if value in choices else default
 
-        # 运行模式
+        # 运行模式（共用头部）
         card = self.add_card("运行模式")
         tip = _field_hint("改完下一轮生效", card)
         card.add_title_widget(tip)
@@ -667,7 +667,7 @@ class ScriptParamDialog(CardDialog):
         self._fields["mode"] = combo
         self._af_mode_desc = desc
 
-        # 雕像专属：只缺钻石时切换到
+        # 雕像专属：第一行切换目标，第二行实时进度（清除提示并入同一行）
         statue_block, statue_lay = _section_widget(card)
         statue_lay.addWidget(_divider(statue_block))
         self._af_statue_fallback = SegmentedControl(
@@ -678,10 +678,45 @@ class ScriptParamDialog(CardDialog):
         statue_lay.addWidget(_field_row_widget(
             statue_block, "只缺钻石时切换到", self._af_statue_fallback,
             "等待期间临时切模式，钻石满足后自动切回雕像"))
+        statue_lay.addWidget(_divider(statue_block))
+        progress_row = QWidget(statue_block)
+        prow = QHBoxLayout(progress_row)
+        prow.setContentsMargins(0, 0, 0, 0)
+        prow.setSpacing(12)
+        left = QVBoxLayout()
+        left.setSpacing(2)
+        key_lbl = QLabel("雕像进度", progress_row)
+        key_lbl.setObjectName("FieldKey")
+        left.addWidget(key_lbl)
+        sub = QHBoxLayout()
+        sub.setSpacing(3)
+        self._af_statue_row_label = _field_hint("当前雕像", progress_row)
+        self._af_statue_sep = _field_hint("·", progress_row)
+        self._af_statue_status = _field_hint("", progress_row)
+        sub.addWidget(self._af_statue_row_label)
+        sub.addWidget(self._af_statue_sep)
+        sub.addWidget(self._af_statue_status, 1)
+        left.addLayout(sub)
+        prow.addLayout(left, 1)
+        right_box = QWidget(progress_row)
+        right_lay = QHBoxLayout(right_box)
+        right_lay.setContentsMargins(0, 0, 0, 0)
+        right_lay.setSpacing(10)
+        self._af_statue_title = QLabel("", right_box)
+        self._af_statue_title.setObjectName("RecordTitle")
+        right_lay.addWidget(self._af_statue_title)
+        self._af_clear_btn = QPushButton("清除提示", right_box)
+        self._af_clear_btn.setObjectName("SoftBtn")
+        self._af_clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._af_clear_btn.clicked.connect(self._af_clear_records)
+        right_lay.addWidget(self._af_clear_btn)
+        prow.addWidget(right_box, 0, Qt.AlignmentFlag.AlignVCenter)
+        statue_lay.addWidget(progress_row)
         card.add(statue_block)
         self._af_statue_block = statue_block
+        self._af_statue_card = progress_row
 
-        # 观星专属：子模式 + 阈值 / 升级规则
+        # 观星专属：第一行子模式，第二行阈值 / 只读升级方式摘要
         stargaze_block, stargaze_lay = _section_widget(card)
         stargaze_lay.addWidget(_divider(stargaze_block))
         self._af_stargaze_submode = SegmentedControl(
@@ -692,6 +727,7 @@ class ScriptParamDialog(CardDialog):
         stargaze_lay.addWidget(_field_row_widget(
             stargaze_block, "观星子模式", self._af_stargaze_submode,
             "刷取资源：阈值选星只跟随；升级星星：顶部选星红底升级"))
+        stargaze_lay.addWidget(_divider(stargaze_block))
 
         farm_box = QWidget(stargaze_block)
         farm_lay = QVBoxLayout(farm_box)
@@ -733,9 +769,6 @@ class ScriptParamDialog(CardDialog):
         farm_lay.addWidget(_field_row_widget(
             farm_box, "刷取资源阈值", pair,
             "所有已解锁星星共用；持有量 ≥ 阈值就跳过"))
-        farm_lay.addWidget(_field_hint(
-            "阈值只对刷取资源生效：只跟随 + Wish，不点购买升级；"
-            "未解锁星星自动跳过，解锁后自动纳入。", farm_box))
         self._fields["stargaze_threshold_value"] = value_spin
         self._fields["stargaze_threshold_unit"] = unit_combo
         stargaze_lay.addWidget(farm_box)
@@ -745,17 +778,17 @@ class ScriptParamDialog(CardDialog):
         upgrade_lay = QVBoxLayout(upgrade_box)
         upgrade_lay.setContentsMargins(0, 0, 0, 0)
         upgrade_lay.setSpacing(8)
-        upgrade_lay.addWidget(_divider(upgrade_box))
-        upgrade_lay.addWidget(_field_hint(
-            "升级星星：隐藏满级后定位顶部第一张星卡；购买按钮亮红时连续点击升级"
-            "（每次 +1，无二次确认），暗/绿时改为跟随 + Wish；全部满级后自动关闭 AutoFarm。",
-            upgrade_box))
+        upgrade_value = QLabel("红底连续升级（每次 +1）", upgrade_box)
+        upgrade_value.setObjectName("RecordTitle")
+        upgrade_lay.addWidget(_field_row_widget(
+            upgrade_box, "升级方式", upgrade_value,
+            "顶部第一张未满级星；暗/绿时改为跟随 + Wish"))
         stargaze_lay.addWidget(upgrade_box)
         self._af_stargaze_upgrade_box = upgrade_box
         card.add(stargaze_block)
         self._af_stargaze_block = stargaze_block
 
-        # 黑洞专属：Feed 方式 + 资源补齐顺序
+        # 黑洞专属：第一行 Feed 方式，第二行资源补齐顺序
         blackhole_block, blackhole_lay = _section_widget(card)
         blackhole_lay.addWidget(_divider(blackhole_block))
         self._af_feed_mode = SegmentedControl(
@@ -775,38 +808,14 @@ class ScriptParamDialog(CardDialog):
         blackhole_lay.addWidget(_field_row_widget(
             blackhole_block, "资源补齐顺序", self._af_fill_order,
             "三槽未齐时先刷哪一类；同类按槽位顺序"))
-        blackhole_lay.addWidget(_field_hint(
-            "三槽全部达标才 Feed；游戏二次确认仍由你手动确认；满级后自动关闭。",
-            blackhole_block))
         card.add(blackhole_block)
         self._af_blackhole_block = blackhole_block
 
-        # 雕像进度（仅雕像模式显示）
-        rec_card = self.add_card("雕像进度")
-        self._af_statue_card = rec_card
-        self._af_clear_btn = QPushButton("清除提示", rec_card)
-        self._af_clear_btn.setObjectName("SoftBtn")
-        self._af_clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._af_clear_btn.clicked.connect(self._af_clear_records)
-        rec_card.add_title_widget(self._af_clear_btn)
-
-        right_box = QWidget(rec_card)
-        right_lay = QVBoxLayout(right_box)
-        right_lay.setContentsMargins(0, 0, 0, 0)
-        right_lay.setSpacing(2)
-        self._af_statue_title = QLabel("", right_box)
-        self._af_statue_title.setObjectName("RecordTitle")
-        self._af_statue_title.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        right_lay.addWidget(self._af_statue_title)
-        self._af_statue_status = QLabel("", right_box)
-        self._af_statue_status.setObjectName("FieldHint")
-        self._af_statue_status.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        right_lay.addWidget(self._af_statue_status)
-        statue_row = _field_row_widget(rec_card, "当前雕像", right_box)
-        self._af_statue_row_label = statue_row.findChild(QLabel, "FieldKey")
-        rec_card.add(statue_row)
+        # 统一底部说明区：所有模式固定同一位置与高度
+        card.add(_divider(card))
+        self._af_bottom_hint = _field_hint("", card)
+        self._af_bottom_hint.setMinimumHeight(34)
+        card.add(self._af_bottom_hint)
 
         combo.currentIndexChanged.connect(lambda _i: self._af_sync_view())
         for seg in (self._af_statue_fallback, self._af_stargaze_submode,
@@ -824,27 +833,34 @@ class ScriptParamDialog(CardDialog):
         if mode == "statue":
             target = "黑洞" if fallback == "blackhole" else "观星"
             desc = "按 Bar → Vein → Star 逐座补齐当前雕像；钻石不够自动切去%s。" % target
+            bottom = ("仅缺钻石时临时切换，钻石满足后自动切回雕像；"
+                      "雕像达标只提醒，不自动点 Gild。")
         elif mode == "stargaze":
             if submode == "upgrade":
                 desc = ("隐藏满级后取顶部第一张未满级星；红底自动连续升级，"
                         "其余跟随 + Wish；全部满级后关闭。")
+                bottom = ("隐藏满级后取顶部第一张星卡；购买按钮亮红时连续点击升级"
+                          "（无二次确认），全部满级后关闭。")
             else:
                 desc = ("打开 Currencies → Stars，从上到下选第一颗持有量低于阈值的"
                         "已解锁星，跟随 + Wish；全部已解锁星达标后关闭。")
+                bottom = ("只跟随 + Wish，不点购买升级；未解锁星星自动跳过，"
+                          "解锁后自动纳入。")
         elif feed_mode == "manual":
             desc = "补齐三槽材料；三槽达标后只写日志提醒，由你手动点 Feed。"
+            bottom = "三槽全部达标才 Feed；游戏二次确认仍由你手动确认；满级后自动关闭。"
         else:
             order_txt = "Vein → Star" if fill_order == "vein_star" else "Star → Vein"
             desc = "按 %s 补齐 3 列材料，三槽都达标后自动点一次 Feed。" % order_txt
+            bottom = "三槽全部达标才 Feed；游戏二次确认仍由你手动确认；满级后自动关闭。"
         self._af_mode_desc.setText(desc)
+        self._af_bottom_hint.setText(bottom)
         self._af_statue_block.setVisible(mode == "statue")
         self._af_stargaze_block.setVisible(mode == "stargaze")
         self._af_blackhole_block.setVisible(mode == "blackhole")
         self._af_stargaze_farm_box.setVisible(submode == "farm")
         self._af_stargaze_upgrade_box.setVisible(submode == "upgrade")
         self._af_statue_card.setVisible(mode == "statue")
-        self.layout().activate()
-        self.adjustSize()
 
     @staticmethod
     def _af_fmt_gems(value) -> str:
@@ -882,6 +898,7 @@ class ScriptParamDialog(CardDialog):
             self._af_statue_title.setText("进度待同步")
             self._af_statue_status.setText("暂无 Game JSON")
             self._af_statue_status.setVisible(True)
+            self._af_statue_sep.setVisible(True)
             self._af_valid_wait = None
             self._af_clear_btn.setEnabled(False)
             return
@@ -892,6 +909,7 @@ class ScriptParamDialog(CardDialog):
         if view.all_done:
             self._af_statue_status.setText("")
             self._af_statue_status.setVisible(False)
+            self._af_statue_sep.setVisible(False)
         else:
             wait = view.wait
             if wait and wait.get("status") == "waiting_gems":
@@ -903,6 +921,7 @@ class ScriptParamDialog(CardDialog):
                 status = "下一座：%s · 资源未齐" % view.next_label
             self._af_statue_status.setText(status)
             self._af_statue_status.setVisible(True)
+            self._af_statue_sep.setVisible(True)
         self._af_clear_btn.setEnabled(bool(view.wait))
 
     def _af_clear_records(self):
