@@ -25,8 +25,8 @@ AUTOFARM_STATE_SCHEMA = 1
 
 DRONE_TEMPLATE_INDICES = {
     "bar": (1, 6, 7, 9, 10),
-    "star": (1, 2, 5, 6, 10),
-    "vein": (1, 4, 6, 7, 10),
+    "star": (0, 2, 5, 6, 10),
+    "vein": (0, 4, 6, 7, 10),
 }
 AUTOFARM_FIXED_AUTO_BOMBS = {
     "vein": "Veinmorpher (G)",
