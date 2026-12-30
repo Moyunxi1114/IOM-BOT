@@ -1,11 +1,10 @@
 # -*- coding: utf-8 -*-
-"""AutoFarm 主脚本：state 读写、雕像 / 观星 / 黑洞三模式与 Contract 预设执行。"""
+"""AutoFarm 主脚本：state 读写、雕像 / 观星 / 黑洞三模式。"""
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import time
 
 from ... import diag
@@ -16,8 +15,7 @@ from ...stargazing import load_stargazing_data, read_stargazing_progress
 from ...statues import StatueStep, load_statue_costs, plan_remaining_steps
 from ...vision import (
     AUTO_BOMB_BUTTON_POS, AUTO_BOMB_PANEL_TEMPLATE, AUTO_BOMB_PANEL_THRESHOLD,
-    AUTO_BOMB_PANEL_TOGGLE, CONTRACT_AUTO_POS, CONTRACT_ENTRY_POS,
-    CONTRACT_MENU_POS, CONTRACT_MULT_POS, CONTRACT_OPTIONS_POS, CONTRACT_SCROLL_UP,
+    AUTO_BOMB_PANEL_TOGGLE,
 )
 from ..recognizers.stargazing import resolve_blackhole_slots
 
@@ -34,127 +32,12 @@ AUTOFARM_FIXED_AUTO_BOMBS = {
 }
 AUTO_BOMB_CELLS = {name: tuple(pos) for name, pos in BOMB_CELLS}
 
-PRESET_COMMON = (
-    "Pickaxe Damage Per Contract Complete",
-    "Bomb Damage Per Contract Complete",
-    "Pickaxe & Bomb Damage",
-    "Base Game Speed",
-    "Pickaxe & Bomb Omega Crit Chance",
-    "Pickaxe Super Crit Chance",
-    "Pickaxe Crit Damage",
-    "Pickaxe Damage",
-    "Pickaxe and Bomb Ultra Crit Chance",
-    "Bomb Recharge Rate",
-)
-PRESET_BAR = PRESET_COMMON + (
-    "10x Craft Chance",
-    "Triple Craft Chance",
-    "Golden Floor Multiplier",
-    "Rainbow Floor Multi",
-    "Rainbow Floor Chance",
-    "Golden Ore Chance",
-    "Prismatic Floor Multi",
-    "Golden Void Portal Chance",
-    "All Portal Multi",
-)
-PRESET_STAR = PRESET_COMMON + (
-    "Super Star Spawn Rate",
-    "Super Star Supernova Chance",
-    "Star Supergiant Chance",
-    "Super Star Supergiant Chance",
-    "All Star Multiplier",
-    "All Radiant Multis",
-)
-PRESET_VEIN = PRESET_COMMON + (
-    "Vein Income Multiplier",
-    "Golden Vein Chance",
-    "Rainbow Vein Multiplier",
-    "Golden Void Portal Chance",
-    "All Portal Multi",
-)
-PRESET_CONTRACT_NAMES = {
-    "bar": PRESET_BAR,
-    "star": PRESET_STAR,
-    "vein": PRESET_VEIN,
-}
-
-# UI 元素表 19-Contracts 的 34 项实机 OCR 名称（按 World 1..4）
-ALL_CONTRACT_NAMES = (
-    # World 1
-    "Pickaxe Damage Per Contract Complete", "Triple Craft Chance",
-    "Pickaxe Super Crit Chance", "Bomb Recharge Rate", "Exp Gain",
-    "Pickaxe Crit Damage", "Pickaxe Damage", "Upgrade Bar Costs",
-    "Prestige Point Gain", "10x Craft Chance",
-    # World 2
-    "Bomb Damage Per Contract Complete", "Ore Sell Price",
-    "Vein Income Multiplier", "Pickaxe and Bomb Ultra Crit Chance",
-    "Golden Floor Multiplier", "Golden Vein Chance", "Super Star Spawn Rate",
-    "Base Game Speed", "Rainbow Floor Multi", "Super Star Supernova Chance",
-    # World 3
-    "Rainbow Floor Chance", "Golden Ore Chance",
-    "Pickaxe & Bomb Omega Crit Chance", "Pickaxe & Bomb Damage",
-    "Star Supergiant Chance", "Super Star Supergiant Chance",
-    # World 4
-    "Rainbow Vein Multiplier", "Prismatic Floor Multi", "All Star Multiplier",
-    "Lootfrog Triple Spawn Chance", "Golden Void Portal Chance",
-    "All Radiant Multis", "Rune Craft Multi", "All Portal Multi",
-)
-
-
-def _norm_text(text: str) -> str:
-    s = str(text or "").lower().replace("&", " and ")
-    return re.sub(r"[^a-z0-9]", "", s)
-
-
-def _name_tokens(name: str) -> tuple[str, ...]:
-    s = str(name or "").lower().replace("&", " and ")
-    toks = re.findall(r"[a-z0-9]+", s)
-    return tuple(t for t in toks if t != "and")
-
-
-_CANON_TOKENS = tuple((name, _name_tokens(name)) for name in ALL_CONTRACT_NAMES)
-
-
-def match_contract_name(raw_text: str) -> str | None:
-    """把一行 OCR 文本归一到 34 个官方升级名之一；全 token 命中取最具体者。
-
-    主匹配按独立词 token（避免 Super 命中 Supergiant）；OCR 吞空格时再降级为
-    去分隔符拼接串匹配，同样取最具体（最长）名称。
-    """
-    text = str(raw_text or "").lower().replace("&", " and ")
-    row_tokens = set(re.findall(r"[a-z0-9]+", text))
-    row_tokens.discard("and")
-    if not row_tokens:
-        return None
-    best = None
-    best_score = -1
-    for name, tokens in _CANON_TOKENS:
-        if not tokens:
-            continue
-        if all(tok in row_tokens for tok in tokens):
-            score = sum(len(tok) for tok in tokens)
-            if score > best_score:
-                best = name
-                best_score = score
-    if best is not None:
-        return best
-    concat_raw = re.sub(r"[^a-z0-9]", "", text)
-    for name in ALL_CONTRACT_NAMES:
-        concat_name = re.sub(r"[^a-z0-9]", "", name.lower().replace("&", " and "))
-        if concat_name and concat_name in concat_raw and len(concat_name) > best_score:
-            best = name
-            best_score = len(concat_name)
-    return best
-
-
 # ---------------------------------------------------------------- state 文件
 
 
 def autofarm_default_state() -> dict:
     return {
         "schema": AUTOFARM_STATE_SCHEMA,
-        "contract_preset": "",
-        "contract_preset_applied_at": 0.0,
         "statue_wait": None,
     }
 
@@ -199,13 +82,6 @@ def load_autofarm_state(path: str = AUTOFARM_STATE_PATH) -> dict:
         return state
     if not isinstance(raw, dict):
         return state
-    cp = raw.get("contract_preset")
-    if cp in ("bar", "vein", "star"):
-        state["contract_preset"] = cp
-    try:
-        state["contract_preset_applied_at"] = float(raw.get("contract_preset_applied_at") or 0.0)
-    except (TypeError, ValueError):
-        state["contract_preset_applied_at"] = 0.0
     state["statue_wait"] = _sanitize_statue_wait(raw.get("statue_wait"))
     return state
 
@@ -214,13 +90,6 @@ def save_autofarm_state(state: dict, path: str = AUTOFARM_STATE_PATH) -> bool:
     """临时文件 + fsync + os.replace 原子写入 state。"""
     clean = autofarm_default_state()
     if isinstance(state, dict):
-        cp = state.get("contract_preset")
-        if cp in ("bar", "vein", "star"):
-            clean["contract_preset"] = cp
-        try:
-            clean["contract_preset_applied_at"] = float(state.get("contract_preset_applied_at") or 0.0)
-        except (TypeError, ValueError):
-            clean["contract_preset_applied_at"] = 0.0
         clean["statue_wait"] = _sanitize_statue_wait(state.get("statue_wait"))
     tmp = path + ".tmp"
     try:
@@ -241,7 +110,7 @@ def save_autofarm_state(state: dict, path: str = AUTOFARM_STATE_PATH) -> bool:
 
 
 def clear_autofarm_records(path: str = AUTOFARM_STATE_PATH) -> dict:
-    """清空 contract_preset + statue_wait（保留 schema），并落盘。"""
+    """清空 statue_wait 记录（保留 schema），并落盘。"""
     state = autofarm_default_state()
     save_autofarm_state(state, path)
     return state
@@ -379,9 +248,9 @@ class AutoFarmScriptMixin:
         if mode == "statue":
             self._autofarm_statue(name, state)
         elif mode == "stargaze":
-            self._autofarm_stargaze(name, state)
+            self._autofarm_stargaze(name)
         else:
-            self._autofarm_blackhole(name, state)
+            self._autofarm_blackhole(name)
         return self._finish_action(name, done)
 
     # ---------- Auto 炸弹切换
@@ -488,317 +357,6 @@ class AutoFarmScriptMixin:
         names = [DRONE_SUIT_NAMES[i] for i in indices if 0 <= i < len(DRONE_SUIT_NAMES)]
         return self._switch_drone_suits(names)
 
-    # ---------- Contract 预设
-
-    def _af_contract_scroll_to_top(self):
-        frame = self._grab_checked(0.2)
-        prev_fp = self._device.fingerprint(frame) if frame is not None else None
-        for _ in range(4):
-            if self._stop_flag.is_set() or self._round_invalid:
-                return
-            self._af_swipe((540, 650), (540, 1500), duration=0.32, settle=0.45)
-            frame = self._grab_checked(0.2)
-            if frame is None:
-                continue
-            fp = self._device.fingerprint(frame)
-            if prev_fp is not None and not self._device.frames_differ(prev_fp, fp):
-                return
-            prev_fp = fp
-
-    def _af_contract_rows(self, frame) -> list[dict]:
-        rows = self._recognizer.read_contract_rows(frame) if frame is not None else []
-        for row in rows:
-            row["official"] = match_contract_name(row.get("raw", ""))
-        return rows
-
-    def _af_contract_read_hide_maxed(self) -> str:
-        """只读隐藏满级开关（打开菜单读取后收起），不切换勾选状态。"""
-        self._af_click(CONTRACT_OPTIONS_POS)
-        hit, frame = self._poll_frame(
-            lambda f: self._recognizer.contract_menu_open(f), 0.9)
-        if not hit or frame is None:
-            return "unknown"
-        state = self._recognizer.read_contract_hide_maxed(frame)
-        self._af_click(CONTRACT_OPTIONS_POS)
-        self._poll_frame(
-            lambda f: not self._recognizer.contract_menu_open(f), 0.9)
-        return state
-
-    def _af_contract_row_fp(self, frame, y_row: int):
-        """取 Contract 行文字区域指纹，用于判断购买点击后的行刷新（不写死等待）。"""
-        try:
-            h, w = frame.shape[:2]
-            sx, sy = w / 1080.0, h / 1920.0
-            x1, x2 = max(0, int(190 * sx)), min(w, int(710 * sx))
-            y1 = max(0, int((int(y_row) - 62) * sy))
-            y2 = min(h, int((int(y_row) + 58) * sy))
-            if x2 <= x1 or y2 <= y1:
-                return None
-            return self._device.fingerprint(frame[y1:y2, x1:x2])
-        except Exception:
-            return None
-
-    def _apply_contract_preset(self, target: str, state: dict) -> bool:
-        """按 preset 清单优先级购买；固定 Buy 1；正常/异常退出都取消 Auto Complete。"""
-        target = str(target or "").lower()
-        preset = PRESET_CONTRACT_NAMES.get(target)
-        if not preset:
-            return False
-        if state.get("contract_preset") == target:
-            self._log("AutoFarm Contract 预设已是 %s，跳过 Contracts 页" % target)
-            return True
-        if self._stop_flag.is_set() or self._round_invalid:
-            return False
-        if not self._ensure_main("AutoFarm"):
-            return False
-        entered = False
-        ok = True
-        try:
-            self._af_click(CONTRACT_MENU_POS)
-            if not self._sleep(0.35):
-                return False
-            self._af_click(CONTRACT_ENTRY_POS, press_ms=150)
-            if not self._sleep(0.45):
-                return False
-            frame = None
-            auto_state = "unknown"
-            for _ in range(4):
-                frame = self._grab_checked(0.3)
-                if frame is not None:
-                    auto_state = self._recognizer.read_contract_auto_complete(frame)
-                    if auto_state != "unknown":
-                        break
-                if not self._sleep(0.25):
-                    return False
-            if frame is None or auto_state == "unknown":
-                shot = self._recognizer.save_shot(frame, "AutoFarm contracts open fail", force=True)
-                self._log("AutoFarm Contract 预设 %s：未识别到 Contracts 页面 Auto Complete 勾选框%s"
-                          % (target, (" ｜ 截图：" + shot) if shot else ""))
-                return False
-            entered = True
-            hide_state = self._af_contract_read_hide_maxed()
-            if hide_state == "on":
-                self._log("AutoFarm Contract 预设：隐藏满级已开启（Hide Maxed Contract Upgrades=on，只扫未满级项）")
-            elif hide_state == "off":
-                self._log("AutoFarm Contract 预设：隐藏满级未开启（Hide Maxed Contract Upgrades=off，扫描时跳过绿色 Maxed 行）")
-            else:
-                self._log("AutoFarm Contract 预设：隐藏满级状态未识别（按当前列表继续）")
-            # 进入先勾上 Auto Complete；离开前统一取消
-            if auto_state == "off":
-                self._af_click(CONTRACT_AUTO_POS)
-                hit, _f = self._poll_frame(
-                    lambda f: self._recognizer.read_contract_auto_complete(f) == "on", 1.2)
-                if not hit:
-                    self._af_click(CONTRACT_AUTO_POS)
-                    hit, _f = self._poll_frame(
-                        lambda f: self._recognizer.read_contract_auto_complete(f) == "on", 1.0)
-                if not hit:
-                    self._log("AutoFarm Contract 预设：Auto Complete 未能勾上，取消本轮")
-                    return False
-            # 固定 Buy 1
-            frame = self._grab_checked(0.3)
-            if frame is None or self._recognizer.contract_multiplier_state(frame, 0) != "green":
-                self._af_click(CONTRACT_MULT_POS[0], press_ms=130)
-                hit, frame = self._poll_frame(
-                    lambda f: self._recognizer.contract_multiplier_state(f, 0) == "green", 1.2)
-                if not hit:
-                    self._af_click(CONTRACT_MULT_POS[0], press_ms=130)
-                    hit, frame = self._poll_frame(
-                        lambda f: self._recognizer.contract_multiplier_state(f, 0) == "green", 1.0)
-                if not hit:
-                    shot = self._recognizer.save_shot(frame, "AutoFarm buy1 fail", force=True)
-                    self._log("AutoFarm Contract 预设：底部 Buy 1 未切到绿色选中态%s"
-                              % ((" ｜ 截图：" + shot) if shot else ""))
-                    return False
-            self._log("AutoFarm Contract 预设开始：%s（清单 %d 项，优先级高→低）"
-                      % (target, len(preset)))
-            total_clicks = 0
-            self._af_contract_scroll_to_top()
-            prev_sig = None
-            blank = 0
-            for _step in range(30):
-                if self._stop_flag.is_set() or self._round_invalid:
-                    ok = False
-                    break
-                frame = self._grab_checked(0.25)
-                rows_now = self._af_contract_rows(frame)
-                if not rows_now:
-                    blank += 1
-                    if blank >= 2:
-                        break
-                    self._af_swipe(CONTRACT_SCROLL_UP[0], CONTRACT_SCROLL_UP[1],
-                                   duration=CONTRACT_SCROLL_UP[2], settle=0.5)
-                    continue
-                blank = 0
-                candidate = None
-                for prio, item_name in enumerate(preset):
-                    row = next((r for r in rows_now if r.get("official") == item_name), None)
-                    if row is None:
-                        continue
-                    st = row.get("state")
-                    if st == "green":
-                        continue
-                    candidate = (prio, item_name, st, row)
-                    break
-                if candidate is None:
-                    sig = tuple((r.get("official") or r.get("norm"), r.get("y_row"), r.get("state"))
-                                for r in rows_now)
-                    if prev_sig is not None and sig == prev_sig:
-                        break
-                    prev_sig = sig
-                    self._af_swipe(CONTRACT_SCROLL_UP[0], CONTRACT_SCROLL_UP[1],
-                                   duration=CONTRACT_SCROLL_UP[2], settle=0.5)
-                    continue
-                _prio, item_name, st, row = candidate
-                if st == "dark":
-                    ok = False
-                    self._log("AutoFarm Contract 预设 %s：%s 点数不足（暗红），停止本轮购买，"
-                              "不写入 Contract 预设记录" % (target, item_name))
-                    break
-                if st != "red":
-                    shot = self._recognizer.save_shot(
-                        frame, "AutoFarm contract unknown", force=True,
-                        detail={"target": target, "item": item_name, "state": st},
-                        marks=[{"pt": [930, int(row.get("y_row") or 0)],
-                                "label": item_name}])
-                    self._log("AutoFarm Contract 预设：%s 按钮态未知（%s），本轮停止不写记录%s"
-                              % (item_name, st, diag.shot_suffix(shot)))
-                    ok = False
-                    break
-                per_row = 0
-                last_frame = frame
-                while total_clicks < 120 and per_row < 60:
-                    if self._stop_flag.is_set() or self._round_invalid:
-                        ok = False
-                        break
-                    if last_frame is None:
-                        last_frame = self._grab_checked(0.25)
-                        if last_frame is None:
-                            ok = False
-                            break
-                    rows_now = self._af_contract_rows(last_frame)
-                    cur = next((r for r in rows_now if r.get("official") == item_name), None)
-                    if cur is None:
-                        break
-                    cst = cur.get("state")
-                    if cst == "green":
-                        break
-                    if cst == "dark":
-                        ok = False
-                        self._log("AutoFarm Contract 预设 %s：%s 点数不足（暗红），停止本轮购买，"
-                                  "不写入 Contract 预设记录" % (target, item_name))
-                        break
-                    if cst != "red":
-                        shot = self._recognizer.save_shot(
-                            last_frame, "AutoFarm contract unknown", force=True,
-                            detail={"target": target, "item": item_name,
-                                    "state": cst},
-                            marks=[{"pt": [930, int(cur.get("y_row") or 0)],
-                                    "label": item_name}])
-                        self._log("AutoFarm Contract 预设：%s 按钮态未知（%s），本轮停止不写记录%s"
-                                  % (item_name, cst, diag.shot_suffix(shot)))
-                        ok = False
-                        break
-                    y_row = int(cur["y_row"])
-                    before_fp = self._af_contract_row_fp(last_frame, y_row)
-                    self._af_click((930, y_row), press_ms=120)
-                    total_clicks += 1
-                    per_row += 1
-
-                    def _row_changed(f):
-                        st, _box = self._recognizer._contract_row_state(f, y_row)
-                        if st == "green":
-                            return ("green", None)
-                        if st == "dark":
-                            return ("dark", None)
-                        if st != "red":
-                            return ("unknown", None)
-                        if before_fp is None:
-                            return None
-                        fp = self._af_contract_row_fp(f, y_row)
-                        if fp is not None and self._device.frames_differ(before_fp, fp):
-                            return ("red", None)
-                        return None
-
-                    hit, last_frame = self._poll_frame(_row_changed, 1.5)
-                    if not hit:
-                        ok = False
-                        shot = self._recognizer.save_shot(
-                            last_frame, "AutoFarm contract refresh timeout", force=True,
-                            detail={"target": target, "item": item_name,
-                                    "y_row": y_row},
-                            marks=[{"pt": [930, y_row], "label": item_name}])
-                        self._log("AutoFarm Contract 预设：%s 点击购买后行刷新超时，停止本轮不写记录%s"
-                                  % (item_name, diag.shot_suffix(shot)))
-                        break
-                    kind = hit[0]
-                    if kind == "green":
-                        break
-                    if kind == "dark":
-                        ok = False
-                        self._log("AutoFarm Contract 预设 %s：%s 买完一次后点数不足（暗红），"
-                                  "停止本轮购买，不写入预设记录" % (target, item_name))
-                        break
-                    if kind != "red":
-                        ok = False
-                        shot = self._recognizer.save_shot(
-                            last_frame, "AutoFarm contract unknown", force=True,
-                            detail={"target": target, "item": item_name,
-                                    "state": kind, "after_click": True},
-                            marks=[{"pt": [930, y_row], "label": item_name}])
-                        self._log("AutoFarm Contract 预设：%s 点击购买后按钮态未知，本轮停止不写记录%s"
-                                  % (item_name, diag.shot_suffix(shot)))
-                        break
-                    # kind == "red"：行已刷新且仍亮红，继续下一级单次购买
-                if not ok:
-                    break
-                if total_clicks >= 120:
-                    shot = self._recognizer.save_shot(
-                        last_frame, "AutoFarm contract click limit", force=True,
-                        detail={"target": target, "total_clicks": total_clicks,
-                                "per_row": per_row})
-                    self._log("AutoFarm Contract 预设：点击次数达到安全上限 120，停止本轮%s"
-                              % diag.shot_suffix(shot))
-                    ok = False
-                    break
-                if per_row:
-                    self._record_hits("AutoFarm", 1)
-                prev_sig = None
-                blank = 0
-            if ok:
-                state["contract_preset"] = target
-                state["contract_preset_applied_at"] = time.time()
-                if not save_autofarm_state(state):
-                    self._log("AutoFarm Contract 预设：state 写入失败")
-                    ok = False
-                else:
-                    self._log("AutoFarm Contract 预设已处理完成并记录：%s" % target)
-            return ok
-        finally:
-            if entered and not self._stop_flag.is_set() and not self._round_invalid:
-                # 无论正常完成、点数不足还是异常退出，都取消 Auto Complete 并复核
-                frame = self._grab_checked(0.3)
-                cur = (self._recognizer.read_contract_auto_complete(frame)
-                       if frame is not None else "unknown")
-                if cur != "off":
-                    self._af_click(CONTRACT_AUTO_POS)
-                    hit, _f = self._poll_frame(
-                        lambda f: self._recognizer.read_contract_auto_complete(f) == "off", 1.2)
-                    if not hit:
-                        self._af_click(CONTRACT_AUTO_POS)
-                        hit, _f = self._poll_frame(
-                            lambda f: self._recognizer.read_contract_auto_complete(f) == "off", 1.0)
-                    final = self._grab_checked(0.2)
-                    fs = (self._recognizer.read_contract_auto_complete(final)
-                          if final is not None else "unknown")
-                    if fs != "off":
-                        shot = self._recognizer.save_shot(final, "AutoFarm auto complete off fail", force=True)
-                        self._log("AutoFarm Contract 预设：Auto Complete 未能复核为未勾选%s"
-                                  % diag.shot_suffix(shot))
-                    else:
-                        self._log("AutoFarm Contract 预设：Auto Complete 已取消勾选并复核")
-                self._back_to_main(quiet=True)
-
     # ---------- 雕像模式
 
     def _autofarm_statue(self, name: str, state: dict):
@@ -879,21 +437,21 @@ class AutoFarmScriptMixin:
             gap, idx, bar_name = max(bar_missing, key=lambda x: (x[0], -x[1]))
             self._log("AutoFarm 雕像 %s：Bar %s 未达标（缺口 %.1f%%），进入刷 Bar 流程"
                       % (label, bar_name, gap * 100.0))
-            if self._af_apply_resource_stage("bar", bar_name, label, state):
+            if self._af_apply_resource_stage("bar", bar_name, label):
                 self._record_hits(name, 1)
             return
         # 2) Vein 阶段
         if len(step.veins) and not satisfied(conds[4]):
             vein_name = step.veins[0][0]
             self._log("AutoFarm 雕像 %s：Vein %s 未达标，进入刷 Vein 流程" % (label, vein_name))
-            if self._af_apply_resource_stage("vein", vein_name, label, state):
+            if self._af_apply_resource_stage("vein", vein_name, label):
                 self._record_hits(name, 1)
             return
         # 3) Star 阶段
         if len(step.stars) and not satisfied(conds[3]):
             star_name = step.stars[0][0]
             self._log("AutoFarm 雕像 %s：Star %s 未达标，进入星星资源公共流程" % (label, star_name))
-            if self._af_star_resource_flow(star_name, state=state, config=True):
+            if self._af_star_resource_flow(star_name, config=True):
                 self._record_hits(name, 1)
             return
         # 4) Bar / Vein / Star 全齐 → 钻石判断
@@ -935,7 +493,7 @@ class AutoFarmScriptMixin:
                   % (label, format_game_number(top_gems)))
 
     def _af_apply_resource_stage(self, stage: str, resource_name: str,
-                                 step_label: str, state: dict) -> bool:
+                                 step_label: str) -> bool:
         stats = self._af_game_stats()
         if not stats:
             self._log("AutoFarm %s：缺少 Game JSON 缓存，无法计算 %s 推荐楼层，本轮跳过"
@@ -955,20 +513,17 @@ class AutoFarmScriptMixin:
             return False
         self._log("AutoFarm %s：%s 推荐第 %d 层（%s）"
                   % (step_label, resource_name, int(floor), rec.recommended_bomb))
-        drone_ok = self._af_apply_drone_template(stage)
-        contract_ok = self._apply_contract_preset(stage, state)
+        self._af_apply_drone_template(stage)
         floor_ok = self._switch_floor(int(floor))
         if floor_ok:
             bomb = (rec.recommended_bomb if stage == "bar"
                     else AUTOFARM_FIXED_AUTO_BOMBS.get(stage, ""))
             self._af_ensure_auto_bomb(bomb, stage)
-        if drone_ok and contract_ok and floor_ok:
-            return True
         return bool(floor_ok)
 
     # ---------- 星星资源公共流程 / 观星模式
 
-    def _af_star_resource_flow(self, star_name: str, *, state: dict,
+    def _af_star_resource_flow(self, star_name: str, *,
                                config: bool = True) -> bool:
         data, _src = load_stargazing_data()
         if not data or not data.get("star_floors"):
@@ -999,12 +554,11 @@ class AutoFarmScriptMixin:
             self._stargazing_exit()
         if config:
             drone_ok = self._af_apply_drone_template("star")
-            contract_ok = self._apply_contract_preset("star", state)
             self._af_ensure_auto_bomb(AUTOFARM_FIXED_AUTO_BOMBS["star"], "star")
-            return bool((follow_ok or rot) and (drone_ok or contract_ok))
+            return bool((follow_ok or rot) and drone_ok)
         return bool(follow_ok or rot)
 
-    def _autofarm_stargaze(self, name: str, state: dict):
+    def _autofarm_stargaze(self, name: str):
         data, _src = load_stargazing_data()
         if not self._stargazing_enter("stars", "AutoFarm"):
             self._note_skip(name, "无法进入 Stargazing")
@@ -1084,14 +638,13 @@ class AutoFarmScriptMixin:
         finally:
             self._stargazing_exit()
         drone_ok = self._af_apply_drone_template("star")
-        contract_ok = self._apply_contract_preset("star", state)
         self._af_ensure_auto_bomb(AUTOFARM_FIXED_AUTO_BOMBS["star"], "star")
-        if follow_ok or rot or drone_ok or contract_ok:
+        if follow_ok or rot or drone_ok:
             self._record_hits(name, 1)
 
     # ---------- 黑洞模式
 
-    def _autofarm_blackhole(self, name: str, state: dict):
+    def _autofarm_blackhole(self, name: str):
         reqs, err = self._af_read_blackhole_requirements()
         if reqs is None:
             self._log("AutoFarm 黑洞：三槽读取失败：%s" % err)
@@ -1149,7 +702,7 @@ class AutoFarmScriptMixin:
                 self._log("AutoFarm 黑洞：槽 %d 星 %s 未达标（%s/%s），走星星资源公共流程"
                           % (slot["slot"], star_name, format_game_number(slot["cur"]),
                              format_game_number(slot["need"])))
-                if self._af_star_resource_flow(star_name, state=state, config=True):
+                if self._af_star_resource_flow(star_name, config=True):
                     self._record_hits(name, 1)
                 return
         vein = resolved[0]
@@ -1157,5 +710,5 @@ class AutoFarmScriptMixin:
             self._log("AutoFarm 黑洞：槽 1 矿脉 %s 未达标（%s/%s），进入刷 Vein 流程"
                       % (vein["name"], format_game_number(vein["cur"]),
                          format_game_number(vein["need"])))
-            if self._af_apply_resource_stage("vein", vein["name"], "黑洞槽1", state):
+            if self._af_apply_resource_stage("vein", vein["name"], "黑洞槽1"):
                 self._record_hits(name, 1)

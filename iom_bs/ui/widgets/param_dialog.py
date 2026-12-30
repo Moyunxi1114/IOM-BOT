@@ -61,10 +61,6 @@ def _dialog_qss() -> str:
         background: {t.primary_soft}; color: {t.primary_pressed};
         border-radius: 11px; padding: 3px 12px; font-size: 12px; font-weight: 600;
     }}
-    QLabel#ChipEmpty {{
-        background: {t.grey}; color: {t.idle};
-        border-radius: 11px; padding: 3px 12px; font-size: 12px; font-weight: 600;
-    }}
     QLabel#RecordTitle {{ color: {t.text}; font-size: 13px; font-weight: 700; }}
     QCheckBox {{ color: {t.text}; spacing: 8px; font-size: 13px; }}
     QListWidget {{ background: {t.card}; border: 1px solid {t.card_border};
@@ -441,12 +437,6 @@ def _val_chip(text: str, parent=None) -> QLabel:
     return lbl
 
 
-def _empty_chip(text: str, parent=None) -> QLabel:
-    lbl = QLabel(text, parent)
-    lbl.setObjectName("ChipEmpty")
-    lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    return lbl
-
 
 class ScriptParamDialog(CardDialog):
     """脚本参数窗：直接读 cfg.scripts.items[name] 填表，点确定后由 apply() 写回。"""
@@ -597,9 +587,6 @@ class ScriptParamDialog(CardDialog):
         self._af_clear_btn.clicked.connect(self._af_clear_records)
         rec_card.add_title_widget(self._af_clear_btn)
 
-        self._af_contract_chip = _empty_chip("未记录", rec_card)
-        self.add_field_row(rec_card, "Contract 预设", self._af_contract_chip)
-        self.add_divider(rec_card)
         right_box = QWidget(rec_card)
         right_lay = QVBoxLayout(right_box)
         right_lay.setContentsMargins(0, 0, 0, 0)
@@ -621,19 +608,6 @@ class ScriptParamDialog(CardDialog):
         from ...config import AUTOFARM_STATE_PATH
         from ...engine.scripts.autofarm import load_autofarm_state
         state = load_autofarm_state(AUTOFARM_STATE_PATH)
-        preset = state.get("contract_preset") or ""
-        if preset in ("bar", "vein", "star"):
-            text = preset.capitalize()
-            name = "Chip"
-        else:
-            text = "未记录"
-            name = "ChipEmpty"
-        self._af_contract_chip.setText(text)
-        if self._af_contract_chip.objectName() != name:
-            self._af_contract_chip.setObjectName(name)
-            style = self._af_contract_chip.style()
-            style.unpolish(self._af_contract_chip)
-            style.polish(self._af_contract_chip)
         wait = state.get("statue_wait")
         if isinstance(wait, dict):
             set_id = int(wait.get("set") or 3)
@@ -657,7 +631,7 @@ class ScriptParamDialog(CardDialog):
             self._af_statue_title.setText("无")
             self._af_statue_status.setText("")
             self._af_statue_status.setVisible(False)
-        self._af_clear_btn.setEnabled(bool(preset or wait))
+        self._af_clear_btn.setEnabled(bool(wait))
 
     def _af_clear_records(self):
         from ...config import AUTOFARM_STATE_PATH

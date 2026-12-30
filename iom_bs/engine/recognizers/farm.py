@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""AutoFarm 识别器：钻石、Suits、雕像条件、Contract 行、Currencies 逐行数量。"""
+"""AutoFarm 识别器：钻石、Suits、雕像条件、Currencies 逐行数量。"""
 
 from __future__ import annotations
 
@@ -12,9 +12,7 @@ from ...game_json import DRONE_SUIT_NAMES, parse_game_number
 from ...statues import STAR_NAMES
 from ...vision import (
     AUTO_BOMB_BUTTON_BOX, AUTO_BOMB_GREEN_MIN, AUTO_BOMB_RED_MIN,
-    CONTRACT_AUTO_BOX, CONTRACT_AUTO_OFF_MAX, CONTRACT_AUTO_WHITE_MIN,
-    CONTRACT_BUTTON_BOX_REL, CONTRACT_HIDE_BOX, CONTRACT_LIST_BOTTOM, CONTRACT_LIST_TOP,
-    CONTRACT_MULT_POS, CONTRACT_OPTIONS_BTN_BOX, DRONE_SUIT_EQUIPPED_WHITE_MIN,
+    DRONE_SUIT_EQUIPPED_WHITE_MIN,
     FLOOR_GREEN_MIN, FLOOR_WORLD_BOX,
     MINECART_ROW_H, MINECART_ROW_Y0,
     MINECART_STAR_ROW_START, MINECART_STAR_VAL_X,
@@ -68,16 +66,6 @@ class FarmRecognizer(RecognizerBase):
         if red >= AUTO_BOMB_RED_MIN:
             return "stopped"
         return "unknown"
-
-    def _white_ratio(self, frame, base_box):
-        if frame is None or frame.size == 0:
-            return 0.0
-        x1, y1, x2, y2 = self._viewport.xyxy(base_box, frame.shape[:2])
-        patch = frame[y1:y2, x1:x2]
-        if patch.size == 0:
-            return 0.0
-        white = (patch[:, :, 0] > 195) & (patch[:, :, 1] > 195) & (patch[:, :, 2] > 195)
-        return float(white.mean())
 
     def _ocr_crop(self, frame, base_box, scale=3):
         """裁基准框并放大做 RapidOCR；base_box 为 x1,y1,x2,y2。"""
@@ -203,110 +191,6 @@ class FarmRecognizer(RecognizerBase):
                 return None, "第 %d 格 OCR 失败（%r）" % (i + 1, raw)
             out.append({"kind": kind, "cur": cur, "need": need, "raw": raw})
         return out, ""
-
-    # ---- Contracts
-
-    def contract_menu_open(self, frame) -> bool:
-        """Contracts 左上菜单按钮变绿即 Menu Options 已展开。"""
-        if frame is None or frame.size == 0:
-            return False
-        green, _red, _dark = self._ratios(frame, CONTRACT_OPTIONS_BTN_BOX)
-        return green >= 0.25
-
-    def read_contract_hide_maxed(self, frame) -> str:
-        """只读 Hide Maxed Contract Upgrades 勾选态：on/off/unknown（需菜单已展开）。"""
-        if frame is None or frame.size == 0 or not self.contract_menu_open(frame):
-            return "unknown"
-        ratio = self._white_ratio(frame, CONTRACT_HIDE_BOX)
-        if ratio >= CONTRACT_AUTO_WHITE_MIN:
-            return "on"
-        if ratio <= CONTRACT_AUTO_OFF_MAX:
-            return "off"
-        return "unknown"
-
-    def read_contract_auto_complete(self, frame) -> str:
-        """返回 Auto Complete 勾选态 on/off/unknown。"""
-        ratio = self._white_ratio(frame, CONTRACT_AUTO_BOX)
-        if ratio >= CONTRACT_AUTO_WHITE_MIN:
-            return "on"
-        if ratio <= CONTRACT_AUTO_OFF_MAX:
-            return "off"
-        return "unknown"
-
-    def contract_multiplier_state(self, frame, index: int) -> str:
-        """读底栏倍率按钮态 green/red/none。"""
-        cx, cy = CONTRACT_MULT_POS[int(index)]
-        box = (cx - 76, cy - 37, cx + 76, cy + 37)
-        green, red, _dark = self._ratios(frame, box)
-        if green >= 0.25:
-            return "green"
-        if red >= 0.20:
-            return "red"
-        return "none"
-
-    def _contract_row_state(self, frame, cy: int):
-        """按行中心检测右侧购买按钮三态；返回 (state, button_box_base)。"""
-        rel_x, rel_y, w, h = CONTRACT_BUTTON_BOX_REL
-        base = (rel_x, cy + rel_y, rel_x + w, cy + rel_y + h)
-        green, red, dark = self._ratios(frame, base)
-        if green >= 0.25:
-            return "green", base
-        if red >= 0.25:
-            return "red", base
-        if dark >= 0.20:
-            return "dark", base
-        return "none", base
-
-    def read_contract_rows(self, frame) -> list[dict]:
-        """扫描 Contracts 列表区域中可见的升级行。
-
-        先沿右侧按钮列找连续色块得到精确 y_row，再对每行名称区 OCR。
-        返回 [{"y_row", "state", "raw", "norm"}]（按 y 升序）。
-        """
-        if frame is None or frame.size == 0:
-            return []
-        rows = []
-        # 列扫描：以按钮列 x=860..1000 判断每行是否有按钮底色；列表视口 y=483..1658
-        x1, _y1, x2, _y2 = self._viewport.xyxy(
-            (860, CONTRACT_LIST_TOP, 1000, CONTRACT_LIST_BOTTOM), frame.shape[:2])
-        sy = frame.shape[0] / 1920.0
-        strip = frame[int(CONTRACT_LIST_TOP * sy):int(CONTRACT_LIST_BOTTOM * sy), x1:x2]
-        if strip.size == 0:
-            return []
-        b = strip[:, :, 0].astype(np.int16)
-        g = strip[:, :, 1].astype(np.int16)
-        r = strip[:, :, 2].astype(np.int16)
-        colored = (
-            ((g > 130) & (r < 90) & (b < 110))
-            | ((r > 135) & (g < 70) & (b < 70))
-            | ((r > 55) & (r < 115) & (g < 45) & (b < 45))
-        ).mean(axis=1) >= 0.35
-        runs = []
-        start = None
-        for i, flag in enumerate(colored):
-            if flag and start is None:
-                start = i
-            elif not flag and start is not None:
-                runs.append((start, i))
-                start = None
-        if start is not None:
-            runs.append((start, len(colored)))
-        for s, e in runs:
-            top = CONTRACT_LIST_TOP + s / sy
-            bot = CONTRACT_LIST_TOP + e / sy
-            if not (30 <= bot - top <= 130):
-                continue
-            cy = int(round((top + bot) / 2.0))
-            if cy < CONTRACT_LIST_TOP + 20 or cy > CONTRACT_LIST_BOTTOM - 20:
-                continue
-            state, _box = self._contract_row_state(frame, cy)
-            raw, _lns = self._ocr_crop(frame, (190, cy - 60, 702, cy + 56), 2)
-            rows.append({
-                "y_row": cy, "state": state, "raw": raw,
-                "norm": re.sub(r"[^a-z0-9]", "", raw.lower()),
-            })
-        rows.sort(key=lambda x: x["y_row"])
-        return rows
 
     def currencies_panel_open(self, frame) -> bool:
         """底部 X 红填充占比判定 Currencies 弹窗已打开。"""
