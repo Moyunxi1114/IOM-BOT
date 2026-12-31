@@ -3,7 +3,8 @@
 
 流程全部固定坐标点击，识别点：Summary 页 OCR 读 1/N、重置后 Open All 亮起判定可点、
 点击后右侧词条数值区出现变化判定开箱已启动（没生效补点，最多 3 次）、
-Open All 变暗判定开箱结束。达标或出错后通知控制器关闭开关并写回配置。
+Open All 变暗判定开箱结束。关闭开关只在轮次边界退出：正在进行的开箱会等变暗完成再退回主界面。
+达标或出错后通知控制器关闭开关并写回配置。
 """
 from __future__ import annotations
 
@@ -202,9 +203,6 @@ class RelicsToolMixin:
                 self._wait_resume()
                 if self._stop_flag.is_set() or self._round_invalid:
                     return "aborted"
-                if not self._relics_cfg()[0]:
-                    self._log("relics刷新 第 %d 次 reroll 开箱中已停用，退出让出" % index)
-                    return "disabled"
                 frame = self._grab_checked(0.2)
                 if frame is not None and (
                         self._recognizer.relics_openall_done(frame)
@@ -224,7 +222,8 @@ class RelicsToolMixin:
             % (index, RELICS_OPENALL_TAP_ATTEMPTS), frame)
 
     def _relics_openall_wait_done(self, index, started, pause_base):
-        """轮询 Open All 变暗直到开箱完成；超时/停止/停用按原口径结束。"""
+        """轮询 Open All 变暗直到开箱完成；开箱中关闭开关只记提示并等本次开箱完成，stop/作废/超时按原口径结束。"""
+        disabled_noted = False
         while True:
             self._wait_resume()
             if self._stop_flag.is_set() or self._round_invalid:
@@ -236,9 +235,9 @@ class RelicsToolMixin:
                 self._log("relics刷新 第 %d 次 reroll 开箱完成（%.1f 秒）"
                           % (index, max(0.0, elapsed)))
                 return "ok"
-            if not self._relics_cfg()[0]:
-                self._log("relics刷新 第 %d 次 reroll 开箱中已停用，退出让出" % index)
-                return "disabled"
+            if not self._relics_cfg()[0] and not disabled_noted:
+                self._log("relics刷新 第 %d 次 reroll 开箱中已停用，等开箱完成后退出" % index)
+                disabled_noted = True
             elapsed = (time.monotonic() - started
                        - (self._paused_total_seconds() - pause_base))
             if elapsed >= RELICS_OPENALL_TIMEOUT:
