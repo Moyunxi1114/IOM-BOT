@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """relics刷新 小工具：挂机空档空闲时打开 Relics 重抽并开箱，直到 Your Average 达标。
 
-流程全部固定坐标零额外等待点击，识别点只有两个：Summary 页 OCR 读 1/N、
-Open All 按钮变暗判定开箱结束。达标或出错后通知控制器关闭开关并写回配置。
+流程全部固定坐标点击，识别点：Summary 页 OCR 读 1/N、重置后 Open All 亮起判定可点、
+点击后右侧词条数值区出现变化判定开箱已启动（没生效补点，最多 3 次）、
+Open All 变暗判定开箱结束。达标或出错后通知控制器关闭开关并写回配置。
 """
 from __future__ import annotations
 
@@ -11,7 +12,8 @@ import time
 from ...config import RELICS_AVG_DEFAULT, TOOL_RELICS
 from ...vision import (
     RELICS_BUY_200_POS, RELICS_ENTRY_POS, RELICS_MENU_POS,
-    RELICS_MIN_ROUND_REMAIN, RELICS_OPENALL_POLL, RELICS_OPENALL_TIMEOUT,
+    RELICS_MIN_ROUND_REMAIN, RELICS_OPENALL_FEEDBACK_TIMEOUT, RELICS_OPENALL_POLL,
+    RELICS_OPENALL_READY_TIMEOUT, RELICS_OPENALL_TAP_ATTEMPTS, RELICS_OPENALL_TIMEOUT,
     RELICS_OPEN_ALL_POS, RELICS_READ_RETRY_WAIT, RELICS_READ_TRIES,
     RELICS_REROLL_POS, RELICS_SUMMARY_CLOSE_POS, RELICS_SUMMARY_POS,
 )
@@ -164,7 +166,7 @@ class RelicsToolMixin:
         return None, frame, text
 
     def _relics_reroll_once(self, index):
-        """Reroll → 200 钻双连点 → Open All → 轮询 Open All 变暗；返回 ok/aborted/disabled/error。"""
+        """Reroll → 200 钻双连点 → 等 Open All 亮起 → 点击确认开箱启动（没生效补点）→ 等变暗。"""
         reason = self._relics_tap(RELICS_REROLL_POS)
         if reason:
             return reason
@@ -172,11 +174,57 @@ class RelicsToolMixin:
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
             return self._relics_fail("200 钻确认按钮 %s 双连点下发失败" % (RELICS_BUY_200_POS,))
-        reason = self._relics_tap(RELICS_OPEN_ALL_POS)
-        if reason:
-            return reason
+        hit, baseline = self._poll_frame(
+            self._recognizer.relics_openall_ready, RELICS_OPENALL_READY_TIMEOUT)
+        if not hit:
+            if self._stop_flag.is_set() or self._round_invalid:
+                return "aborted"
+            return self._relics_fail(
+                "第 %d 次 reroll 重置后 %.1f 秒内 Open All 未亮起"
+                % (index, RELICS_OPENALL_READY_TIMEOUT), baseline)
         started = time.monotonic()
         pause_base = self._paused_total_seconds()
+        reason = self._relics_openall_until_started(index, baseline)
+        if reason:
+            return reason
+        return self._relics_openall_wait_done(index, started, pause_base)
+
+    def _relics_openall_until_started(self, index, baseline):
+        """点 Open All 并确认右侧词条数值区有变化；没变化按被吞补点，多次仍无变化判失败。"""
+        frame = baseline
+        for attempt in range(1, RELICS_OPENALL_TAP_ATTEMPTS + 1):
+            reason = self._relics_tap(RELICS_OPEN_ALL_POS)
+            if reason:
+                return reason
+            tap_at = time.monotonic()
+            tap_pause = self._paused_total_seconds()
+            while True:
+                self._wait_resume()
+                if self._stop_flag.is_set() or self._round_invalid:
+                    return "aborted"
+                if not self._relics_cfg()[0]:
+                    self._log("relics刷新 第 %d 次 reroll 开箱中已停用，退出让出" % index)
+                    return "disabled"
+                frame = self._grab_checked(0.2)
+                if frame is not None and (
+                        self._recognizer.relics_openall_done(frame)
+                        or self._recognizer.relics_list_changed(baseline, frame)):
+                    if attempt > 1:
+                        self._log("relics刷新 第 %d 次 reroll Open All 第 %d 次点击后生效"
+                                  % (index, attempt))
+                    return ""
+                waited = (time.monotonic() - tap_at
+                          - (self._paused_total_seconds() - tap_pause))
+                if waited >= RELICS_OPENALL_FEEDBACK_TIMEOUT:
+                    break
+                if not self._sleep(0.15):
+                    return "aborted"
+        return self._relics_fail(
+            "第 %d 次 reroll 点 Open All %d 次列表均无变化"
+            % (index, RELICS_OPENALL_TAP_ATTEMPTS), frame)
+
+    def _relics_openall_wait_done(self, index, started, pause_base):
+        """轮询 Open All 变暗直到开箱完成；超时/停止/停用按原口径结束。"""
         while True:
             self._wait_resume()
             if self._stop_flag.is_set() or self._round_invalid:
