@@ -1324,7 +1324,7 @@ class Engine(
                     break
 
         engine_cfg = self._cfg.get("engine", {})
-        self._press = max(0.02, float(engine_cfg.get("press_ms", 120)) / 1000.0)
+        self._press = max(0.02, float(engine_cfg.get("press_ms", 40)) / 1000.0)
         card_shot = bool(engine_cfg.get("card_shot", True))
         shot_dir = CARD_SHOT_DIR
         self._state_update(shot_dir=shot_dir)

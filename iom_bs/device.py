@@ -144,7 +144,7 @@ class AdbInput:
     def tap(self, x, y, press_ms=None):
         """游戏会吞瞬时点击，所以用「同点短滑」模拟按住再松开。"""
         dx, dy = int(round(x)), int(round(y))
-        ms = int(max(110, press_ms if press_ms else self._press * 1000))
+        ms = int(max(40, press_ms if press_ms else self._press * 1000))
         return self.shell(["shell", "input", "swipe",
                            str(dx), str(dy), str(dx), str(dy), str(ms)]).ok
 
@@ -156,7 +156,7 @@ class AdbInput:
              str(int(round(x2))), str(int(round(y2))), str(ms)],
             timeout=max(15, int(duration) + 10)).ok
 
-    def tap_batch(self, points, press_ms=100, gap=0.10):
+    def tap_batch(self, points, press_ms=40, gap=0.10):
         """一条 adb shell 里连点一串坐标：省掉每点一次的进程启动，快 2~3 倍。"""
         if not points:
             return True
@@ -234,7 +234,7 @@ class Device:
         diag.record_action("tap_raw", int(x), int(y), press_ms=press_ms, ok=bool(ok))
         return ok
 
-    def tap_batch(self, points, press_ms=100, gap=0.10):
+    def tap_batch(self, points, press_ms=40, gap=0.10):
         ok = self._input.tap_batch(points, press_ms=press_ms, gap=gap)
         diag.record_action("tap_batch", len(points), press_ms=press_ms, ok=bool(ok))
         return ok

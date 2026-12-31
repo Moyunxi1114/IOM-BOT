@@ -63,7 +63,7 @@ def _fixed_geometry():
         "Founder&Lootfrog": {
             "action": "grid_click", "rect": [158, 372, 816, 515],
             "cols": 8, "rows": 5, "order": "row", "tap_gap": 0.05,
-            "press_ms": 100, "batch": 40, "stop_after": False, "cooldown": 0.0,
+            "press_ms": 40, "batch": 40, "stop_after": False, "cooldown": 0.0,
         },
         "Bomb": {
             "action": "bomb_grid", "panel_toggle": [945, 1605],

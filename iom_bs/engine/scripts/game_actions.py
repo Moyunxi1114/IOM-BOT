@@ -209,7 +209,7 @@ class GameActionsMixin:
             self._af_click(STATS_MENU_POS)
             if not self._sleep(0.35):
                 return False
-            self._af_click(STATS_ENTRY_POS, press_ms=150)
+            self._af_click(STATS_ENTRY_POS, press_ms=40)
             if not self._sleep(0.5):
                 return False
             entered = True
@@ -232,10 +232,10 @@ class GameActionsMixin:
                 return False
             # 红→橙→红：进页即橙（上次只点了一下）则只点一次复位并导出
             if btn_state == "red":
-                self._af_click(STATS_EXPORT_POS, press_ms=140)
+                self._af_click(STATS_EXPORT_POS, press_ms=40)
                 if not self._sleep(0.35):
                     return False
-            self._af_click(STATS_EXPORT_POS, press_ms=140)
+            self._af_click(STATS_EXPORT_POS, press_ms=40)
             if not self._sleep(0.45):
                 return False
             adb_input = getattr(self._device, "_input", None)
@@ -350,10 +350,10 @@ class GameActionsMixin:
             self._af_click(DRONE_MENU_POS)
             if not self._sleep(0.35):
                 return False
-            self._af_click(DRONE_ENTRY_POS, press_ms=150)
+            self._af_click(DRONE_ENTRY_POS, press_ms=40)
             if not self._sleep(0.4):
                 return False
-            self._af_click(DRONE_SUITS_TAB_POS, press_ms=150)
+            self._af_click(DRONE_SUITS_TAB_POS, press_ms=40)
             if not self._sleep(0.45):
                 return False
             entered = True
@@ -457,10 +457,10 @@ class GameActionsMixin:
             self._af_click(CONSTRUCT_MENU_POS)
             if not self._sleep(0.35):
                 return None, "已中止"
-            self._af_click(CONSTRUCT_ENTRY_POS, press_ms=150)
+            self._af_click(CONSTRUCT_ENTRY_POS, press_ms=40)
             if not self._sleep(0.4):
                 return None, "已中止"
-            self._af_click(CONSTRUCT_STATUES_POS, press_ms=150)
+            self._af_click(CONSTRUCT_STATUES_POS, press_ms=40)
             if not self._sleep(0.45):
                 return None, "已中止"
             entered = True
@@ -493,12 +493,12 @@ class GameActionsMixin:
         self._af_click(STARGAZING_MENU_POS)
         if not self._sleep(0.35):
             return False
-        self._af_click(STARGAZING_ENTRY_POS, press_ms=150)
+        self._af_click(STARGAZING_ENTRY_POS, press_ms=40)
         if not self._sleep(0.45):
             return False
         tab_pt = STARGAZING_TAB_POS.get(tab)
         if tab_pt is not None:
-            self._af_click(tab_pt, press_ms=140)
+            self._af_click(tab_pt, press_ms=40)
             if not self._sleep(0.35):
                 return False
         return True
@@ -738,7 +738,7 @@ class GameActionsMixin:
         if state != "red":
             self._log("AutoFarm %s 跟随按钮状态未知（%s），不点击" % (star_name, state))
             return False
-        self._af_click(card["follow_pos"], press_ms=150)
+        self._af_click(card["follow_pos"], press_ms=40)
         # 跟随成功横幅会遮挡星名，直接按已定位星卡的标题 y 复核按钮是否变绿
         y_title = int(card["y_title"])
         hit, frame = self._poll_frame(
@@ -772,11 +772,11 @@ class GameActionsMixin:
                 return None
             frame = waited
         if not self._recognizer.wish_popup_open(frame):
-            self._af_click(STARGAZING_WISH_POS, press_ms=140)
+            self._af_click(STARGAZING_WISH_POS, press_ms=40)
             hit, frame = self._poll_frame(
                 lambda f: self._recognizer.wish_popup_open(f), 1.3)
             if not hit:
-                self._af_click(STARGAZING_WISH_POS, press_ms=140)
+                self._af_click(STARGAZING_WISH_POS, press_ms=40)
                 hit, frame = self._poll_frame(
                     lambda f: self._recognizer.wish_popup_open(f), 1.0)
             if not hit or frame is None:
@@ -788,7 +788,7 @@ class GameActionsMixin:
             self._log("AutoFarm Wish 已锁定且当前列=%s（%s 第 %d 层），不点列按钮"
                       % (active, star_name, floor))
         else:
-            self._af_click(STARGAZING_WISH_ROTATION_POS[rot], press_ms=150)
+            self._af_click(STARGAZING_WISH_ROTATION_POS[rot], press_ms=40)
             hit, after = self._poll_frame(
                 lambda f: self._recognizer.wish_active_column(f) == rot, 1.6)
             if hit:
@@ -800,11 +800,11 @@ class GameActionsMixin:
                 self._log("AutoFarm Wish 点列 %s 未复核到绿底%s"
                           % (rot, (" ｜ 截图：" + shot) if shot else ""))
         # 只能用 Wish 图标关闭弹窗
-        self._af_click(STARGAZING_WISH_POS, press_ms=140)
+        self._af_click(STARGAZING_WISH_POS, press_ms=40)
         hit, _after = self._poll_frame(
             lambda f: not self._recognizer.wish_popup_open(f), 1.2)
         if not hit:
-            self._af_click(STARGAZING_WISH_POS, press_ms=140)
+            self._af_click(STARGAZING_WISH_POS, press_ms=40)
             self._sleep(0.35)
         return rot if locked else None
 
@@ -821,7 +821,7 @@ class GameActionsMixin:
         for _ in range(max(1, int(max_clicks or 1))):
             if self._stop_flag.is_set() or self._round_invalid:
                 break
-            self._af_click(buy_pt, press_ms=130)
+            self._af_click(buy_pt, press_ms=40)
             bought += 1
             if not self._sleep(0.32):
                 break
@@ -884,7 +884,7 @@ class GameActionsMixin:
         frame = self._grab_checked(0.25)
         if frame is not None and self._recognizer.currencies_tab_selected(frame, tab_idx):
             return True
-        self._af_click((356 + 100 * int(tab_idx), 200), press_ms=140)
+        self._af_click((356 + 100 * int(tab_idx), 200), press_ms=40)
         hit, _f = self._poll_frame(
             lambda f: self._recognizer.currencies_tab_selected(f, tab_idx), 1.2)
         return bool(hit)
@@ -1037,7 +1037,7 @@ class GameActionsMixin:
                 self._log("AutoFarm 黑洞三槽已达标，但 Feed 按钮状态=%s（未亮起/未实测），安全跳过不点击%s"
                           % (state, (" ｜ 截图：" + shot) if shot else ""))
                 return "skipped"
-            self._af_click(STARGAZING_BLACK_HOLE_FEED_POS, press_ms=160)
+            self._af_click(STARGAZING_BLACK_HOLE_FEED_POS, press_ms=40)
             clicked = True
             if not self._sleep(0.45):
                 return "error"

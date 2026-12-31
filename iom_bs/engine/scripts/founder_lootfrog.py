@@ -15,7 +15,7 @@ class FounderLootfrogScriptMixin:
         cols = max(1, int(item.get("cols", 8)))
         rows = max(1, int(item.get("rows", 5)))
         gap = float(item.get("tap_gap", 0.10))
-        press = int(item.get("press_ms", 100))
+        press = int(item.get("press_ms", 40))
         batch = max(1, int(item.get("batch", 10)))
         order = str(item.get("order", "row")).lower()
         x, y, w, h = [float(v) for v in rect[:4]]

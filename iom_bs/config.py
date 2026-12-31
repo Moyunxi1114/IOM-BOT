@@ -170,7 +170,7 @@ def default_config() -> dict:
             "adb_serial": "127.0.0.1:5555",
             "device_base": [1080, 1920],
             "interval_ms": 400,
-            "press_ms": 120,
+            "press_ms": 40,
             "run_once_timeout": 120,
             "item_timeout": 30,
             "card_shot": True,
