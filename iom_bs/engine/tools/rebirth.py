@@ -301,14 +301,19 @@ class RebirthToolMixin:
             if not reds:
                 break
             cy = reds[0]["y"]
+            before_sig = self._recognizer.rebirth_contract_row_sig(frame, cy)
             tapped = False
             for _attempt in range(1, REBIRTH_CONTRACT_TAP_RETRY + 2):
                 reason = self._rebirth_tap((REBIRTH_CONTRACT_BUY_X, cy))
                 if reason:
                     return reason
-                def page_changed(f, before=rows):
+                def page_changed(f, before=rows, before_sig=before_sig, cy=cy):
+                    """点后同一 y 仍可能换成下一行亮红：除行列表外再比被点行的等级/价格签名。"""
                     now = self._recognizer.rebirth_contract_rows(f)
-                    return (now,) if now != before else None
+                    sig = self._recognizer.rebirth_contract_row_sig(f, cy)
+                    if now != before or self._recognizer.rebirth_contract_sig_changed(before_sig, sig):
+                        return (now, sig)
+                    return None
 
                 hit, last = self._poll_frame(page_changed, REBIRTH_CONTRACT_CLICK_TIMEOUT)
                 if self._stop_flag.is_set() or self._round_invalid:

@@ -12,9 +12,11 @@ from ...vision import (
     REBIRTH_BUY_ALL_ORANGE_MIN, REBIRTH_BUY_ALL_RED_MIN,
     REBIRTH_CONTRACT_BUY_DARK_MIN, REBIRTH_CONTRACT_BUY_GREEN_MIN,
     REBIRTH_CONTRACT_BUY_RED_MIN, REBIRTH_CONTRACT_BUTTON_BOX_REL,
-    REBIRTH_CONTRACT_LIST_BOX, REBIRTH_CONTRACT_MULT_BOX,
-    REBIRTH_CONTRACT_MULT_GREEN_MIN, REBIRTH_CONTRACT_ROW_MARGIN,
-    REBIRTH_CONTRACT_ROW_MAX_H, REBIRTH_CONTRACT_ROW_MIN_H,
+    REBIRTH_CONTRACT_LEVEL_BOX_REL, REBIRTH_CONTRACT_LIST_BOX,
+    REBIRTH_CONTRACT_MULT_BOX, REBIRTH_CONTRACT_MULT_GREEN_MIN,
+    REBIRTH_CONTRACT_ROW_MARGIN, REBIRTH_CONTRACT_ROW_MAX_H,
+    REBIRTH_CONTRACT_ROW_MIN_H, REBIRTH_CONTRACT_SIG_CHANGE_MIN,
+    REBIRTH_CONTRACT_SIG_PIXEL_DIFF,
     REBIRTH_PRESTIGE_BOX, REBIRTH_PRESTIGE_RED_MIN,
     REBIRTH_SETTLE_CHANGE_MIN, REBIRTH_SETTLE_PIXEL_DIFF,
     REBIRTH_SETTLE_TEXT_BOX, REBIRTH_WQ_BOX, REBIRTH_WQ_OCR_SCALE,
@@ -176,3 +178,26 @@ class RebirthRecognizer(RecognizerBase):
             if dist <= 60 and (best is None or dist < best[0]):
                 best = (dist, row["state"])
         return best[1] if best is not None else "none"
+
+    def rebirth_contract_row_sig(self, frame, cy):
+        """行右侧（等级框 + 购买按钮）的灰度缩略签名（int16）；同 y 换行或价格/等级变化会变。"""
+        if frame is None or frame.size == 0:
+            return None
+        parts = []
+        for rel in (REBIRTH_CONTRACT_LEVEL_BOX_REL, REBIRTH_CONTRACT_BUTTON_BOX_REL):
+            rel_x, rel_y, w, h = rel
+            box = (rel_x, cy + rel_y, rel_x + w, cy + rel_y + h)
+            x1, y1, x2, y2 = self._viewport.xyxy(box, frame.shape[:2])
+            patch = frame[y1:y2, x1:x2]
+            if patch.size == 0:
+                return None
+            gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+            parts.append(cv2.resize(gray, (64, 32), interpolation=cv2.INTER_AREA))
+        return np.hstack(parts).astype(np.int16)
+
+    def rebirth_contract_sig_changed(self, prev_sig, sig):
+        """两帧行签名是否变化（拿不到签名按变了处理，不误判卡住）。"""
+        if prev_sig is None or sig is None or prev_sig.shape != sig.shape:
+            return True
+        diff = np.abs(sig - prev_sig) > REBIRTH_CONTRACT_SIG_PIXEL_DIFF
+        return float(diff.mean()) >= REBIRTH_CONTRACT_SIG_CHANGE_MIN
