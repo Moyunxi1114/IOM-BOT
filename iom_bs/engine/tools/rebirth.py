@@ -2,7 +2,8 @@
 """重生 小工具：挂机空档空闲时循环「Buy All → Contracts → 查 World Quest → 世界4 就重生」。
 
 进入空档先回主界面校对 5 套无人机、打开楼层 Auto、确认自动炸弹为转换炸弹，之后每 60 秒跑一轮：
-Upgrades 每轮一次 adb 批量双连点 Buy All（未回红/橙态才补单点，随后等结算文字区相对基线有变化并稳定）→
+Upgrades 每轮一次 adb 批量双连点 Buy All（未回红/橙态才补单点；两轮是兜底，确认点过即通过，
+结算文字区只尽量等稳定，无变化/超时不判失败）→
 进 Contracts 保证 Buy Max 后不滚动点当前屏亮红可买项（点后变暗即停本轮）→
 回主界面 → OCR 主界面 World Quest 文字，出现（= 已到世界4）就 底部菜单 →
 Prestige 双连点一次下发 → 回主界面。暂停/让出期间倒计时冻结；出错自动关开关。
@@ -191,7 +192,7 @@ class RebirthToolMixin:
         self._log("重生 第 %d 轮：主界面出现 World Quest（已到世界4），执行重生" % index)
         return self._rebirth_do_prestige()
 
-    # ---------- Upgrades Buy All（双连点批量输入 + 文字区变化确认 + 等结算稳定）
+    # ---------- Upgrades Buy All（双连点批量输入 + 兜底两轮只确认点过，文字区仅尽量等结算稳定）
 
     def _rebirth_buy_all_red(self, frame):
         """Buy All 红底就绪且不是橙色待确认。"""
@@ -207,7 +208,7 @@ class RebirthToolMixin:
         return ""
 
     def _rebirth_buy_all_once(self, round_no):
-        """一轮 Buy All：等红 → 记文字区基线 → 双连点一次下发 → 确认回红 → 等结算稳定。"""
+        """一轮 Buy All：等红 → 记文字区基线 → 双连点一次下发 → 确认回红 → 尽量等结算稳定。"""
         hit, frame = self._poll_frame(self._recognizer.rebirth_buy_all_ready,
                                       REBIRTH_PAGE_TIMEOUT)
         if not hit:
@@ -265,16 +266,14 @@ class RebirthToolMixin:
             "%s点了 %d 次按钮仍未变化" % (label, REBIRTH_BUY_ALL_TAP_ATTEMPTS), last)
 
     def _rebirth_buy_all_wait_settled(self, round_no, before_patch):
-        """确认回红后等结算：文字区须先相对点击前基线有变化，再连续多次无变化算完成。"""
+        """确认回红后尽量等结算：文字区有变化就等稳定；无变化/超时不判失败（兜底轮只要求点过）。"""
         start = time.monotonic()
         changed_seen = False
         prev = before_patch
         quiet = 0
-        last = None
         while True:
             frame = self._grab_checked(0.2)
             if frame is not None:
-                last = frame
                 patch = self._recognizer.rebirth_settle_patch(frame)
                 if not changed_seen:
                     if self._recognizer.rebirth_settle_changed(before_patch, patch):
@@ -291,12 +290,14 @@ class RebirthToolMixin:
                     return ""
             if time.monotonic() - start >= REBIRTH_BUY_ALL_SETTLE_TIMEOUT:
                 if not changed_seen:
-                    return self._rebirth_fail(
-                        "Upgrades Buy All 第 %d 轮点 Buy All 后 %.0f 秒内升级文字区无变化"
-                        % (round_no, REBIRTH_BUY_ALL_SETTLE_TIMEOUT), last)
-                return self._rebirth_fail(
-                    "Upgrades Buy All 第 %d 轮结算 %.0f 秒内文字区未稳定"
-                    % (round_no, REBIRTH_BUY_ALL_SETTLE_TIMEOUT), last)
+                    self._log(
+                        "重生 Upgrades Buy All 第 %d 轮已点击（%.0f 秒内升级文字区无变化，不再等待）"
+                        % (round_no, REBIRTH_BUY_ALL_SETTLE_TIMEOUT))
+                else:
+                    self._log(
+                        "重生 Upgrades Buy All 第 %d 轮已点击（结算 %.0f 秒内未稳定，不再等待）"
+                        % (round_no, REBIRTH_BUY_ALL_SETTLE_TIMEOUT))
+                return ""
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
             if not self._sleep(REBIRTH_BUY_ALL_SETTLE_INTERVAL):
