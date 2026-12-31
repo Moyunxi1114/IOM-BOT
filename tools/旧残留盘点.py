@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = ROOT / "iom_bs"
 TPL_DIR = ROOT / "templates"
 CONFIG_PATH = ROOT / "config.json"
-DOCS = [ROOT / "README.md", ROOT / "使用说明.md", ROOT / "docs" / "技术说明.md"]
+DOCS = [ROOT / "README.md", ROOT / "docs" / "技术说明.md"]
 # 目录整体加载、文件名是数据键（字模）的目录，不做单文件引用检查
 WHOLESALE_TPL_DIRS = {"LootbugCounterDigits", "essence"}
 IMG_EXTS = (".png", ".jpg", ".jpeg", ".bmp")
