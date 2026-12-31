@@ -36,13 +36,13 @@ def repair_card_drone_text(text, names):
 # ---------- 卡牌提示框句式解析 ----------
 # 句式模板固定在代码里（见下方 DEFAULT_CARD_PATTERNS）；
 # 读出来只做空白整理和句首裁剪，再按模板匹配，这里只做字段合法性校验和规范整句重建。
-# 解析不通过就判「读取失败」去重读/记未识别，而不是把带垃圾的串写进日志。
+# 解析不通过时由 recognizers\card.py 区分：完整句按原文记录，读残/读不出才判「文字未识别」。
 
 
 def normalize_card_text(text):
     """OCR 出来的句子做空白整理和句首裁剪，再交给句式解析。"""
     t = re.sub(r"\s+", " ", (text or "").strip())
-    m = re.search(r"(?:You found\b|You hit\b|Got:|You can now purchase\b)", t, re.IGNORECASE)
+    m = re.search(r"(?:You found\b|You hit\b|Got:|You can now purchase\b|You unlocked\b)", t, re.IGNORECASE)
     if m and m.start() > 0:
         t = t[m.start():]          # 框上沿紧贴计时条时，句首会粘上 ld21h 这类杂字
     t = re.sub(r"(?:\s*!){2,}", "!", t)   # 游戏稀有提示会写 !!! / ! !，统一成单个 ! 再匹配模板
@@ -176,6 +176,13 @@ def _card_canon_from_groups(kind, vals, text):
             if _card_letter_count(title) < 2:
                 return None
             return "%s! +%s Relics!" % (title, vals[1])
+        if kind == "unlock_skin":
+            if not vals or vals[0] is None:
+                return None
+            body = _card_clean_body(vals[0])
+            if not _CARD_BODY_RE.fullmatch(body) or _card_letter_count(body) < 2:
+                return None
+            return "You unlocked a %s! (Equip it in the Stats Menu!)" % body
     except (ValueError, TypeError, IndexError):
         return None
     return text
@@ -232,8 +239,8 @@ def card_structure_check(canon, kind):
 # 每条一句「类型 | 模板」，固定在 DEFAULT_CARD_PATTERNS。
 # 模板占位符：{num}=数字、{rnum}=整数/科学计数法/带 k/m/b 后缀数值、{amt}=带逗号的数字、{name}=名字、{word}=单个词、{text}=任意短语；
 # 可选片段写 [ ... ]（可嵌套）；二选一写 {Infernal|Polychrome} 这种形式。
-# 内置类型（drone/got/found/card/level/jackpot/quest/Gifts/UltraStonks/LegendaryFish/PetSkin）的字段校验和规范整句重建在代码里；
-# 对不上任何模板的句子不写正式日志，留给「文字未识别 + 截图」流程。
+# 内置类型（drone/got/found/card/level/jackpot/quest/Gifts/UltraStonks/LegendaryFish/PetSkin/unlock_skin）的字段校验和规范整句重建在代码里；
+# 对不上模板的完整句由 recognizers\card.py 按原文正常记录，真正读残/读不出才走「文字未识别 + 截图」。
 _CARD_PATTERNS_CACHE = []
 _CARD_TEMPLATE_PLACEHOLDERS = {
     "num": r"\d{1,9}",
@@ -257,6 +264,7 @@ DEFAULT_CARD_PATTERNS = (
     "UltraStonks | Ultra Stonks! +{amt} {Gems|Relics|Item Chests}!\n"
     "LegendaryFish | You Found A Legendary Fish: {name}\n"
     "PetSkin | You can now purchase the {name} Pet [Quest ]Skin!\n"
+    "unlock_skin | You unlocked a {text}! (Equip it in the Stats Menu!)\n"
 )
 
 

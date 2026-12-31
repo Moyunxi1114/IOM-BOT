@@ -269,7 +269,8 @@ class CardRecognizer(RecognizerBase):
         返回 (候选整句列表, 原始识别串, 结构拦截原因)。
         候选保留同帧内不同裁剪/变体的重复读法用于支持度；上层按帧去重计独立票，
         票数相同时再按同帧支持度裁决。框定不出来时退回旧的逐级放宽读法，但同样要过句式解析校验。结构校验判定为 OCR
-        错词/碎片的候选直接作废（不写日志，交给重读/未识别流程）。对不上任何句式的读法直接忽略。
+        错词/碎片的候选直接作废（不写日志，交给重读/未识别流程）；对不上任何句式但读完整的句子
+        按规范化原文保留，交给投票和正常日志，只有读残/读不出才走未识别留痕。
         """
         x0, y0, x1, y1 = block[:4]
         self._card_fallback_used = False
@@ -296,6 +297,9 @@ class CardRecognizer(RecognizerBase):
             raws.append(t)
             res = parse_card_text(t)
             if not res:
+                raw_text = normalize_card_text(t)
+                if self._card_text_ok(raw_text) and self._card_text_complete(raw_text):
+                    cands.append(raw_text)
                 continue
             canon, kind = res
             if kind == "drone":
@@ -574,10 +578,11 @@ class CardRecognizer(RecognizerBase):
         左下角最多同时显示 4 个，之前累计的会排队，点掉一个补一个。
         不设时间上限：点完重新 OCR，连续两次一个框都扫不到才算清空。
 
-        读取流程：框内裁剪 OCR（两个变体各读一遍）→ 句式解析校验 → 投票。
+        读取流程：框内裁剪 OCR（两个变体各读一遍）→ 句式解析（模板命中的归类重建，未命中但读完整的按原文保留）→ 投票。
         同一帧内多个裁剪/变体的重复读法只算一票，至少两次独立重读一致（≥2 票）
         才写正式日志，票数相同按同帧支持度裁决；读不出来就隔 0.35s 重截帧重读（最多 3 次），
         还不行就保留截图，日志写「（文字未识别）」+ 原始识别串 + 截图文件名，方便后期核对。
+        未收录句式的完整句同样要 ≥2 票才写日志，不会因为模板表没有就判未识别。
         点击后下一轮若仍识别到同一提示框（慢速时点击被吞），只补点不重复记日志/计数，
         最多补点 CARD_CLICK_RETRIES 次。
 
