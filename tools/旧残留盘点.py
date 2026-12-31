@@ -177,7 +177,7 @@ def check_docs(sources, cfg):
         text = doc.read_text(encoding="utf-8")
         rel = doc.relative_to(ROOT)
         for lineno, line in enumerate(text.splitlines(), 1):
-            if line.startswith("| v"):  # 版本历史行允许提到已删除的旧名字
+            if line.startswith(("| v", "- **v")):  # 版本历史行允许提到已删除的旧名字
                 continue
             for name in re.findall(r"[A-Za-z0-9_&（）()][A-Za-z0-9_&（）() \-]*\.png", line):
                 name = name.strip()
