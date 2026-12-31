@@ -14,7 +14,7 @@ import time
 from ...config import TOOL_REBIRTH
 from ...game_json import DRONE_SUIT_NAMES
 from ...vision import (
-    REBIRTH_AUTO_POS, REBIRTH_BUY_ALL_FEEDBACK_TIMEOUT, REBIRTH_BUY_ALL_PAIR_GAP,
+    REBIRTH_AUTO_POS, REBIRTH_BUY_ALL_FEEDBACK_TIMEOUT,
     REBIRTH_BUY_ALL_POS, REBIRTH_BUY_ALL_ROUNDS, REBIRTH_BUY_ALL_SETTLE_INTERVAL,
     REBIRTH_BUY_ALL_SETTLE_QUIET, REBIRTH_BUY_ALL_SETTLE_TIMEOUT,
     REBIRTH_BUY_ALL_TAP_ATTEMPTS, REBIRTH_CONTRACT_BUY_X,
@@ -22,8 +22,7 @@ from ...vision import (
     REBIRTH_CONTRACT_MAX_CLICKS, REBIRTH_CONTRACT_MULT_POS,
     REBIRTH_CONTRACT_TAP_RETRY, REBIRTH_CONTRACTS_POS, REBIRTH_INTERVAL,
     REBIRTH_MENU_POS, REBIRTH_MIN_ROUND_REMAIN, REBIRTH_PAGE_TIMEOUT,
-    REBIRTH_PRESTIGE_ENTRY_POS, REBIRTH_PRESTIGE_POS,
-    REBIRTH_TAP_GAP, REBIRTH_UPGRADES_POS,
+    REBIRTH_PRESTIGE_ENTRY_POS, REBIRTH_PRESTIGE_POS, REBIRTH_UPGRADES_POS,
 )
 
 # 无人机 5 套：Bomb Bear / Chain Bomber / Midas / Elixir / Void（下标见 game_json.DRONE_SUITS）
@@ -217,7 +216,7 @@ class RebirthToolMixin:
             return self._rebirth_fail(
                 "Upgrades Buy All 第 %d 轮前按钮不是红色" % round_no, frame)
         before_patch = self._recognizer.rebirth_settle_patch(frame)
-        reason = self._rebirth_tap_pair(REBIRTH_BUY_ALL_POS, REBIRTH_BUY_ALL_PAIR_GAP)
+        reason = self._rebirth_tap_pair(REBIRTH_BUY_ALL_POS)
         if reason:
             return reason
         reason = self._rebirth_buy_all_confirm_after_pair(round_no)
@@ -373,7 +372,7 @@ class RebirthToolMixin:
     # ---------- Prestige
 
     def _rebirth_do_prestige(self):
-        """主界面 → 底部菜单 → Prestige → 点两次 Prestige 按钮 → 回主界面。"""
+        """主界面 → 底部菜单 → Prestige → 双连点 Prestige 按钮 → 回主界面。"""
         reason = self._rebirth_enter(REBIRTH_MENU_POS, self._rebirth_page_other,
                                      "底部菜单")
         if reason:
@@ -383,7 +382,7 @@ class RebirthToolMixin:
                                      "Prestige")
         if reason:
             return reason
-        reason = self._rebirth_tap_pair(REBIRTH_PRESTIGE_POS, REBIRTH_TAP_GAP)
+        reason = self._rebirth_tap_pair(REBIRTH_PRESTIGE_POS)
         if reason:
             return reason
         self._rebirth_gap_prestiges += 1
@@ -396,15 +395,9 @@ class RebirthToolMixin:
 
     # ---------- 单步动作
 
-    def _rebirth_tap_pair(self, pos, gap):
-        """同一按钮双连点合并成一条 adb 批量输入；成功返回空串，否则返回结束原因。"""
-        self._wait_resume()
-        if self._stop_flag.is_set() or self._round_invalid:
-            return "aborted"
-        x, y = self._scale_point(pos)
-        press_ms = int(max(40, round(self._press * 1000)))
-        ok = self._device.tap_batch([(x, y), (x, y)], press_ms=press_ms, gap=gap)
-        if ok:
+    def _rebirth_tap_pair(self, pos):
+        """同一按钮双连点走公共助手；成功返回空串，否则返回结束原因。"""
+        if self._tap_pair(pos):
             return ""
         if self._stop_flag.is_set() or self._round_invalid:
             return "aborted"

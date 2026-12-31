@@ -361,16 +361,16 @@ class SequenceScriptMixin:
                   % (name, int(else_pos[0]), int(else_pos[1])))
 
     def _do_tap(self, step, x, y):
-        """按 step["taps"] 决定点一次还是连点多次（游戏会吞掉瞬时单击）。"""
+        """taps>1 表示同按钮二次确认双连点（自动完成两次确认），否则单击。"""
         tries = max(1, int(step.get("taps", 1) or 1))
         if tries > 1:
-            self._device.tap_n(x, y, tries, float(step.get("tap_gap", 0.45)))
+            self._tap_pair_px(x, y)
         else:
             self._click(x, y)
 
     def _tap_suffix(self, step):
         tries = max(1, int(step.get("taps", 1) or 1))
-        return "（连点 %d 次）" % tries if tries > 1 else ""
+        return "（双连点）" if tries > 1 else ""
 
     def _find_with_scroll(self, name, templates, step, scroll, per_try):
         found = self._find_template(name, templates, step, per_try)

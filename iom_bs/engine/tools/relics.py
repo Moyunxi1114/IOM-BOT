@@ -70,7 +70,7 @@ class RelicsToolMixin:
         return reason
 
     def _relics_refresh_loop(self, deadline, pause_base, yield_fn=None):
-        """进 Relics → 读 Summary → 未达标 Reroll/200×2/Open All 等变暗 → 再读。"""
+        """进 Relics → 读 Summary → 未达标 Reroll/200 钻双连点/Open All 等变暗 → 再读。"""
         if not self._back_to_main(quiet=True):
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
@@ -125,7 +125,7 @@ class RelicsToolMixin:
                 self._log("relics刷新 有间隔脚本到期，先让出（已刷新 %d 次 · 当前 1/%s）"
                           % (rerolls, value))
                 return "yield"
-            # 4) 未达标：Reroll → 200×2 → Open All → 等按钮变暗
+            # 4) 未达标：Reroll → 200 钻双连点 → Open All → 等按钮变暗
             step = self._relics_reroll_once(rerolls + 1)
             if step != "ok":
                 return step
@@ -164,12 +164,17 @@ class RelicsToolMixin:
         return None, frame, text
 
     def _relics_reroll_once(self, index):
-        """Reroll → 200×2 → Open All → 轮询 Open All 变暗；返回 ok/aborted/disabled/error。"""
-        for pos in (RELICS_REROLL_POS, RELICS_BUY_200_POS, RELICS_BUY_200_POS,
-                    RELICS_OPEN_ALL_POS):
-            reason = self._relics_tap(pos)
-            if reason:
-                return reason
+        """Reroll → 200 钻双连点 → Open All → 轮询 Open All 变暗；返回 ok/aborted/disabled/error。"""
+        reason = self._relics_tap(RELICS_REROLL_POS)
+        if reason:
+            return reason
+        if not self._tap_pair(RELICS_BUY_200_POS):
+            if self._stop_flag.is_set() or self._round_invalid:
+                return "aborted"
+            return self._relics_fail("200 钻确认按钮 %s 双连点下发失败" % (RELICS_BUY_200_POS,))
+        reason = self._relics_tap(RELICS_OPEN_ALL_POS)
+        if reason:
+            return reason
         started = time.monotonic()
         pause_base = self._paused_total_seconds()
         while True:

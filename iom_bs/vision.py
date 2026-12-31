@@ -24,6 +24,9 @@ from .script_registry import NO_TEMPLATE_ITEMS
 # 数字/计数/活动 UI 常量
 SUPPORTED_EXT = (".png", ".jpg", ".jpeg", ".bmp")
 
+# 同按钮二次确认型按钮统一双连点：一条 adb 命令下发两击，批内间隔 0.10 秒
+DOUBLE_CONFIRM_TAP_GAP = 0.10
+
 # ---------------------------------------------------------------- 固定几何（v1 config.items 同形）
 
 
@@ -483,7 +486,7 @@ STAR_BUY_GREEN_MIN = 0.25
 STARGAZING_BLACK_HOLE_TEXT_BOXES = (
     (60, 1508, 220, 1638), (230, 1508, 390, 1638), (400, 1508, 560, 1638),
 )
-STARGAZING_BLACK_HOLE_FEED_POS = (860, 1505)
+STARGAZING_BLACK_HOLE_FEED_POS = (860, 1505)   # Feed（同按钮双连点：第一击变橙待确认，第二击才执行）
 STARGAZING_BLACK_HOLE_FEED_BOX = (780, 1457, 941, 1553)
 BLACKHOLE_LOOKUP_MAX_ERROR = 0.10
 
@@ -936,7 +939,7 @@ RELICS_ENTRY_POS = (800, 297)              # 菜单里的 Relics 入口
 RELICS_SUMMARY_POS = (90, 357)             # Summary 按钮（进入后 / 开完箱都能打开）
 RELICS_SUMMARY_CLOSE_POS = (540, 1433)     # Summary 页底部 Tap to close
 RELICS_REROLL_POS = (220, 237)             # Reroll 按钮（展开 200 钻下拉）
-RELICS_BUY_200_POS = (884, 497)            # 200 钻确认按钮（点两次：先变橙待确认，再点才扣钻）
+RELICS_BUY_200_POS = (884, 497)            # 200 钻确认按钮（同按钮双连点：第一击变橙待确认，第二击才扣钻；0.10 秒已实测）
 RELICS_OPEN_ALL_POS = (860, 237)           # Open All 开箱
 RELICS_AVG_BOX = (764, 1430, 1020, 1502)   # Divine 档 Your Average 数字 OCR 区 x1, y1, x2, y2
 RELICS_OPENALL_BOX = (766, 186, 954, 288)  # Open All 按钮红占比判定框 x1, y1, x2, y2
@@ -961,13 +964,12 @@ REBIRTH_BUY_ALL_TAP_ATTEMPTS = 4           # 单次点击未变色时最多点�
 REBIRTH_BUY_ALL_SETTLE_TIMEOUT = 5.0       # 确认回红后等结算完成上限（秒）
 REBIRTH_BUY_ALL_SETTLE_QUIET = 2           # 连续几次抽样文字区无变化算结算完成（间隔约 0.5 秒）
 REBIRTH_BUY_ALL_SETTLE_INTERVAL = 0.25     # 结算稳定抽样间隔（秒，加截图耗时实际约 0.5 秒一次）
-REBIRTH_BUY_ALL_PAIR_GAP = 0.10            # Buy All 双连点批内两次点击间隔（秒，实测 0.10 可行、单条 adb 命令约 0.44 秒）
 REBIRTH_SETTLE_TEXT_BOX = (190, 260, 850, 1660)   # Upgrades 升级行文字区 x1, y1, x2, y2（避开顶栏与 Buy All 按钮）
 REBIRTH_SETTLE_PIXEL_DIFF = 60             # 文字区相邻抽样灰度差 > 此值算像素变了
 REBIRTH_SETTLE_CHANGE_MIN = 0.008          # 变化像素占比 ≥ 此值算仍在结算（录屏 0.55 秒抽样：静止 ≤0.0033、结算 ≥0.0231）
 REBIRTH_MENU_POS = (539, 1816)             # 主界面底部菜单
 REBIRTH_PRESTIGE_ENTRY_POS = (200, 297)    # 底部菜单 Prestige 入口
-REBIRTH_PRESTIGE_POS = (540, 685)          # Prestige 页红色 Prestige 按钮（点两次）
+REBIRTH_PRESTIGE_POS = (540, 685)          # Prestige 页红色 Prestige 按钮（同按钮双连点）
 REBIRTH_PRESTIGE_BOX = (400, 660, 680, 710)   # Prestige 按钮判定框 x1, y1, x2, y2
 REBIRTH_PRESTIGE_RED_MIN = 0.55            # 红占比 ≥ 此值算 Prestige 页就绪（实测 0.844，其它页 ≤0.289）
 REBIRTH_AUTO_POS = (1012, 1014)            # 主界面右侧楼层 Auto（自动下一层）
@@ -994,7 +996,6 @@ REBIRTH_CONTRACT_MULT_GREEN_MIN = 0.25     # 绿色占比 ≥ 此值算 Buy Max 
 REBIRTH_CONTRACT_CLICK_TIMEOUT = 1.2       # 点升级项后等按钮状态变化上限（秒）
 REBIRTH_CONTRACT_TAP_RETRY = 2             # 点击后页面无变化（签名没变）时再补点次数上限
 REBIRTH_CONTRACT_MAX_CLICKS = 8            # 单次进页最多点几次升级项（防死循环）
-REBIRTH_TAP_GAP = 0.45                     # 同按钮连点间隔（秒，Prestige 双连点批内间隔用）
 REBIRTH_PAGE_TIMEOUT = 1.6                 # 点入口后等页面就绪上限（秒）
 REBIRTH_INTERVAL = 60.0                    # 两轮之间的间隔（秒；暂停/空档外不计）
 REBIRTH_MIN_ROUND_REMAIN = 20.0            # 空档剩余不足这么多秒就不再开新一轮

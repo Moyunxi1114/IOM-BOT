@@ -32,8 +32,8 @@ from ..script_registry import (
     GAP_ONCE_ITEMS, NO_TEMPLATE_ITEMS, script_spec_issues,
 )
 from ..vision import (
-    EVENT_EXIT_POS, OB_EXIT_POS, OB_RETURN_POS, REBIRTH_MIN_ROUND_REMAIN,
-    RELICS_MIN_ROUND_REMAIN, Viewport,
+    DOUBLE_CONFIRM_TAP_GAP, EVENT_EXIT_POS, OB_EXIT_POS, OB_RETURN_POS,
+    REBIRTH_MIN_ROUND_REMAIN, RELICS_MIN_ROUND_REMAIN, Viewport,
     build_geometry, essence_spec_issues, load_essence_icons,
     load_event_templates, load_templates, match_one, prepare_templates,
 )
@@ -589,6 +589,20 @@ class Engine(
 
     def _click(self, x, y, press_ms=None):
         return self._device.click(x, y, press_ms=press_ms)
+
+    def _tap_pair(self, pos, gap=DOUBLE_CONFIRM_TAP_GAP):
+        """同按钮二次确认双连点（pos 为基准分辨率坐标）；成功返回 bool。"""
+        x, y = self._scale_point(pos)
+        return self._tap_pair_px(x, y, gap=gap)
+
+    def _tap_pair_px(self, x, y, gap=DOUBLE_CONFIRM_TAP_GAP):
+        """同按钮双连点（x,y 已是设备像素坐标，序列检测坐标走这个）；成功返回 bool。"""
+        self._wait_resume()
+        if self._stop_flag.is_set() or self._round_invalid:
+            return False
+        press_ms = int(max(40, round(self._press * 1000)))
+        pt = (int(round(x)), int(round(y)))
+        return bool(self._device.tap_batch([pt, pt], press_ms=press_ms, gap=gap))
 
     def _disable_item(self, name):
         """关掉某个子项的勾选，并通知界面同步（胜利后自动关用）。"""

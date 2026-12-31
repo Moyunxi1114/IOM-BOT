@@ -312,18 +312,3 @@ class StargazingRecognizer(RecognizerBase):
                                    and abs(b - 123) <= 35):
             return "dark"
         return "unknown"
-
-    def black_hole_confirm_candidate(self, frame) -> dict | None:
-        """在 Feed 二次确认弹窗里找明确确认按钮（OCR 候选；未实测前仅记录不盲点）。"""
-        if frame is None or frame.size == 0:
-            return None
-        lines = self._rapid_ocr_lines(frame)
-        keys = ("confirm", "yes", "continue", "ok", "feed")
-        cands = []
-        for x0, y0, x1, y1, txt in lines:
-            low = str(txt or "").lower()
-            if any(k == low.strip() or k in low for k in keys):
-                cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
-                if 300 <= cy <= 1650:
-                    cands.append({"text": txt, "pos": (int(cx), int(cy))})
-        return cands[0] if len(cands) == 1 else None

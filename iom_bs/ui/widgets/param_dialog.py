@@ -842,11 +842,11 @@ class ScriptParamDialog(CardDialog):
                           "解锁后自动纳入。")
         elif feed_mode == "manual":
             desc = "补齐三槽材料；三槽达标后只写日志提醒，由你手动点 Feed。"
-            bottom = "三槽全部达标才 Feed；游戏二次确认仍由你手动确认；满级后自动关闭。"
+            bottom = "三槽全部达标时只写日志提醒，不自动点 Feed；满级后自动关闭。"
         else:
             order_txt = "Vein → Star" if fill_order == "vein_star" else "Star → Vein"
-            desc = "按 %s 补齐 3 列材料，三槽都达标后自动点一次 Feed。" % order_txt
-            bottom = "三槽全部达标才 Feed；游戏二次确认仍由你手动确认；满级后自动关闭。"
+            desc = "按 %s 补齐 3 列材料，三槽都达标后自动双连点 Feed。" % order_txt
+            bottom = "三槽全部达标才对 Feed 双连点一次（自动完成二次确认）；满级后自动关闭。"
         self._af_mode_desc.setText(desc)
         self._af_bottom_hint.setText(bottom)
         self._af_statue_block.setVisible(mode == "statue")

@@ -193,7 +193,7 @@ class GameActionsMixin:
         return self._sync_game_json()
 
     def _sync_game_json(self) -> bool:
-        """进 Stats → 滚底 → 红→橙→红点击 Export → 读取并还原剪贴板 → 落盘。"""
+        """进 Stats → 滚底 → Export 双连点（新进页只认红色）→ 读取并还原剪贴板 → 落盘。"""
         if self._stop_flag.is_set() or self._round_invalid:
             return False
         if not self._ensure_main("AutoFarm"):
@@ -230,12 +230,21 @@ class GameActionsMixin:
                           % ((" ｜ 截图：" + shot) if shot else ""))
                 self._game_json_ready_at = time.monotonic() + GAME_JSON_RETRY_SECONDS
                 return False
-            # 红→橙→红：进页即橙（上次只点了一下）则只点一次复位并导出
-            if btn_state == "red":
-                self._af_click(STATS_EXPORT_POS, press_ms=40)
-                if not self._sleep(0.35):
+            if btn_state != "red":
+                shot = self._recognizer.save_shot(frame, "AutoFarm stats export state", force=True)
+                self._log("AutoFarm Game JSON 同步失败：Export 按钮状态异常（%s，新进 Stats 页应为红色）%s"
+                          % (btn_state, (" ｜ 截图：" + shot) if shot else ""))
+                self._game_json_ready_at = time.monotonic() + GAME_JSON_RETRY_SECONDS
+                return False
+            if not self._tap_pair(STATS_EXPORT_POS):
+                if self._stop_flag.is_set() or self._round_invalid:
                     return False
-            self._af_click(STATS_EXPORT_POS, press_ms=40)
+                shot = self._recognizer.save_shot(
+                    self._grab_checked(0.2), "AutoFarm stats export fail", force=True)
+                self._log("AutoFarm Game JSON 同步失败：Export 按钮双连点下发失败%s"
+                          % ((" ｜ 截图：" + shot) if shot else ""))
+                self._game_json_ready_at = time.monotonic() + GAME_JSON_RETRY_SECONDS
+                return False
             if not self._sleep(0.45):
                 return False
             adb_input = getattr(self._device, "_input", None)
@@ -1015,10 +1024,9 @@ class GameActionsMixin:
             self._stargazing_exit()
 
     def _stargazing_feed_black_hole(self) -> str:
-        """三槽达标且 Feed 亮起时点 Feed 一次；二次确认弹窗只截图+OCR 定位，不盲点确认。"""
+        """三槽达标且 Feed 亮起时对 Feed 双连点一次（0.10 秒批内两击）。"""
         if not self._stargazing_enter("black_hole", "AutoFarm"):
             return "error"
-        clicked = False
         try:
             frame = self._grab_checked(0.3)
             reqs, err = (self._recognizer.read_black_hole_requirements(frame)
@@ -1037,17 +1045,17 @@ class GameActionsMixin:
                 self._log("AutoFarm 黑洞三槽已达标，但 Feed 按钮状态=%s（未亮起/未实测），安全跳过不点击%s"
                           % (state, (" ｜ 截图：" + shot) if shot else ""))
                 return "skipped"
-            self._af_click(STARGAZING_BLACK_HOLE_FEED_POS, press_ms=40)
-            clicked = True
-            if not self._sleep(0.45):
+            if not self._tap_pair(STARGAZING_BLACK_HOLE_FEED_POS):
+                if self._stop_flag.is_set() or self._round_invalid:
+                    return "aborted"
+                shot = self._recognizer.save_shot(frame, "AutoFarm feed fail", force=True)
+                self._log("AutoFarm 黑洞 Feed 双连点下发失败%s"
+                          % ((" ｜ 截图：" + shot) if shot else ""))
                 return "error"
-            pop = self._grab_checked(0.3)
-            shot = self._recognizer.save_shot(pop, "AutoFarm feed confirm popup", force=True)
-            cand = self._recognizer.black_hole_confirm_candidate(pop) if pop is not None else None
-            self._log("AutoFarm 已点击黑洞 Feed，二次确认弹窗按钮待实机补测：已安全跳过确认，请手动确认%s%s"
-                      % ((" ｜ OCR 候选：%s%s" % (cand["text"], cand["pos"])) if cand else "",
-                         (" ｜ 截图：" + shot) if shot else ""))
-            return "confirm_pending"
+            if not self._sleep(0.35):
+                return "aborted"
+            self._log("AutoFarm 黑洞 Feed 已双连点一次（自动完成二次确认）")
+            return "ok"
         finally:
-            if not clicked and not self._stop_flag.is_set() and not self._round_invalid:
+            if not self._stop_flag.is_set() and not self._round_invalid:
                 self._stargazing_exit()

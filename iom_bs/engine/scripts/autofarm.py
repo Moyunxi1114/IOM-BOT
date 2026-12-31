@@ -972,9 +972,9 @@ class AutoFarmScriptMixin:
                 return
             self._log("AutoFarm 黑洞：三槽全部达标，准备 Feed")
             status = self._stargazing_feed_black_hole()
-            if status == "confirm_pending":
-                self._log("AutoFarm 黑洞：Feed 二次确认待手动确认/实测，本轮结束")
-            elif status != "error":
+            if status in ("ok", "aborted"):
+                return
+            if status != "error":
                 self._note_skip(name, "Feed 状态=%s" % status)
             return
         # 缺口槽位必须唯一识别（已达标槽位允许歧义，不需要名字）

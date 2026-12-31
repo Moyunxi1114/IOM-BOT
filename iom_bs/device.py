@@ -251,20 +251,6 @@ class Device:
             self._io.log("点击 (%d, %d) 下发失败（ADB 未确认）" % (int(x), int(y)))
         return bool(ok)
 
-    def tap_n(self, x, y, times=2, gap=0.45):
-        """游戏会吞掉瞬时单击，同一个点按两下才稳。"""
-        done = 0
-        for _ in range(max(1, int(times))):
-            if self._io.is_stopped():
-                return
-            self._io.wait_resume()
-            if self._io.is_stopped():
-                return
-            self._input.tap(x, y)
-            done += 1
-            self._io.sleep(gap)
-        diag.record_action("tap_n", int(x), int(y), times=done)
-
     def drag(self, start, end, duration=0.35):
         self._io.wait_resume()
         self._input.swipe(start[0], start[1], end[0], end[1], duration)
