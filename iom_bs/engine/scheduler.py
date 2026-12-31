@@ -1372,8 +1372,13 @@ class Engine(
             self._abort("找不到 ADB：%s，请检查路径后重开" % self._device.adb_path)
             return None
         if not self._device.connect_adb():
-            self._abort("ADB 连接失败（%s），确认模拟器已启动再试" % self._device.serial)
-            return None
+            # 模拟器没开时顺手拉起（开机自启脚本时常见），拉起失败再按原样报错
+            pulled = (not self._device.emulator_running()
+                      and self._device.start_emulator()
+                      and self._device.wait_emulator())
+            if not pulled:
+                self._abort("ADB 连接失败（%s），确认模拟器已启动再试" % self._device.serial)
+                return None
 
         self._sync_device_geometry(engine_cfg, log_change=True)
         self._log("ADB 已连接 %s，设备分辨率 %dx%d"
