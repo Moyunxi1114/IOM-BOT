@@ -5,7 +5,7 @@
 LogEntry；引擎线程调用 publish()，界面线程定时 drain()。
 
 日志 kind 语义类型（写入时由 classify_kind 一次算好，界面筛选只认字段，
-不再扫描日志文案关键词；新增脚本日志接入规则见 docs/技术说明.md §5）：
+不再扫描日志文案关键词；新增脚本日志接入规则见 技术说明.md §5）：
 summary（轮次/空档小结）> lifecycle（启停/引擎节点）> abnormal（异常）
 > gift（gift 拾取）> hot（card 标红）> skip（正常跳过）> result（成功结果）
 > detail（其余过程行）；前五类进精简视图（白名单在 ui/log_model.py）。
@@ -100,7 +100,7 @@ def is_success_entry(text):
 def classify_kind(text, category, tag):
     """语义类型（日志写入时判定一次，优先级从高到低）：
     gift → hot → summary → lifecycle → abnormal → skip → result → detail。
-    扩展或新增脚本日志接入只能改这里（同步 COMPACT_KINDS 与 docs/技术说明.md §5）。
+    扩展或新增脚本日志接入只能改这里（同步 COMPACT_KINDS 与 技术说明.md §5）。
     """
     if tag == "gift":
         return "gift"

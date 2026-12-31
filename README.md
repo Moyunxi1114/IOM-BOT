@@ -20,7 +20,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 
 - 直接运行：双击 `IOM-BOT.exe`（目录版，首次启动会加载 `_internal\`）。
 - 源码运行：`C:\Users\Administrator\AppData\Local\Programs\Python\Python314\python.exe -m iom_bs`（在 `F:\IOM-BS-BOT` 下）。
-- 重新打包：见 `docs\技术说明.md`「11. 重新打包」；产物复制到根目录，`config.json`、`templates\`、`models\`、`logs\` 保持原位。
+- 重新打包：见 `技术说明.md`「11. 重新打包」；产物复制到根目录，`config.json`、`templates\`、`models\`、`logs\` 保持原位。
 
 ## 二、启动与主窗口
 
@@ -199,7 +199,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 ```
 F:\IOM-BS-BOT\
   IOM-BOT.exe、_internal\        打包产物（不入库，PyInstaller 生成）
-  LICENSE、README.md、AGENTS.md（本地 AI 任务说明书，不入库）
+  LICENSE、README.md、技术说明.md、AGENTS.md（本地 AI 任务说明书，不入库）
   config.json                    运行期生成（不入库，缺失时按默认值自动生成）
   iom_bs\                        源码包（__main__、control、param_schema、config、script_registry、contracts、game_json、best_floor、statues、stargazing、logbus、diag、device、vision、ocr、card_text、card_combine、codes、app）
     assets\                      app.ico（窗口/托盘图标）、chevron_down.svg（下拉框箭头）、card_catalog.json（卡牌目录）
@@ -210,16 +210,16 @@ F:\IOM-BS-BOT\
   templates\                     模板与子目录（essence / event / LootbugCounterDigits）
   tools\pack_entry.py            打包入口（PyInstaller 用；源码运行用 python -m iom_bs）
   tools\旧残留盘点.py             只读残留盘点
-  docs\                          技术说明.md、screenshots\、preview.png
+  docs\                          screenshots\、preview.png
   logs\                          运行期生成（run-YYYYMMDD.log 只保留最近 7 天、card-shots、config-backup 只保留最近 5 份、freeze-dump、crash.log、codes-state.json、game-stats.json、autofarm-state.json、statue-wiki-cache.json、stargazing-wiki-cache.json）
 ```
 
 ## 文档索引
 
-- `docs\技术说明.md`：维护向（结构、契约、配置、日志、界面、调度、识别器、自愈、打包、维护约定、版本历史）。
+- `技术说明.md`：维护向（结构、契约、配置、日志、界面、调度、识别器、自愈、打包、维护约定、版本历史）。
 - `AGENTS.md`：给 AI 的任务说明书（本地文件，不入库；工作流、权限、完成标准）。
 - `docs\screenshots\`：四页真实界面截图（运行日志页 / 脚本配置页 / 工具页 / 设置页）。
 
 ## 版本历史
 
-版本历史统一记录在 `docs\技术说明.md`「12. 版本历史」。
+版本历史统一记录在 `技术说明.md`「12. 版本历史」。

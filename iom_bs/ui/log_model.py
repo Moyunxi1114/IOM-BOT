@@ -19,7 +19,7 @@ MAX_LOG_LINES = 2000
 STATS_WINDOW_SECONDS = 15 * 60
 HISTORY_TAIL_BYTES = 256 * 1024
 
-# 精简进度视图保留的日志语义类型（判定见 logbus.classify_kind，接入规则见 docs/技术说明.md §5）
+# 精简进度视图保留的日志语义类型（判定见 logbus.classify_kind，接入规则见 技术说明.md §5）
 COMPACT_KINDS = frozenset({"summary", "lifecycle", "abnormal", "gift", "hot"})
 
 _STAMP_RE = re.compile(r"^\[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})\]\s?(.*)$")
