@@ -18,8 +18,7 @@ from ...vision import (
     REBIRTH_CONTRACT_ROW_MIN_H, REBIRTH_CONTRACT_SIG_CHANGE_MIN,
     REBIRTH_CONTRACT_SIG_PIXEL_DIFF,
     REBIRTH_PRESTIGE_BOX, REBIRTH_PRESTIGE_RED_MIN,
-    REBIRTH_SETTLE_CHANGE_MIN, REBIRTH_SETTLE_PIXEL_DIFF,
-    REBIRTH_SETTLE_TEXT_BOX, REBIRTH_WQ_BOX, REBIRTH_WQ_OCR_SCALE,
+    REBIRTH_WQ_BOX, REBIRTH_WQ_OCR_SCALE,
 )
 from .base import RecognizerBase
 
@@ -74,23 +73,6 @@ class RebirthRecognizer(RecognizerBase):
             frame, REBIRTH_BUY_ALL_BOX,
             lambda r, g, b: (r > 180) & (g > 110) & (g < 200) & (b < 100),
         ) >= REBIRTH_BUY_ALL_ORANGE_MIN
-
-    def rebirth_settle_patch(self, frame):
-        """Upgrades 升级文字区灰度图（int16），用来比对 Buy All 结算是否还在跳数值。"""
-        if frame is None or frame.size == 0:
-            return None
-        x1, y1, x2, y2 = self._viewport.xyxy(REBIRTH_SETTLE_TEXT_BOX, frame.shape[:2])
-        crop = frame[y1:y2, x1:x2]
-        if crop.size == 0:
-            return None
-        return cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY).astype(np.int16)
-
-    def rebirth_settle_changed(self, prev_patch, patch):
-        """两帧文字区是否有足够像素变化（仍在结算）；拿不到图按变了处理，不误判。"""
-        if prev_patch is None or patch is None or prev_patch.shape != patch.shape:
-            return True
-        changed = float((np.abs(patch - prev_patch) > REBIRTH_SETTLE_PIXEL_DIFF).mean())
-        return changed >= REBIRTH_SETTLE_CHANGE_MIN
 
     def rebirth_prestige_ready(self, frame):
         """Prestige 页红色 Prestige 按钮可见（页面已就绪）。"""
