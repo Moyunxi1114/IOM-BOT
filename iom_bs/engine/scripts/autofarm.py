@@ -404,12 +404,14 @@ class AutoFarmScriptMixin:
 
     # ---------- Auto 炸弹切换
 
-    def _af_auto_bomb_fail(self, frame, target: str, stage_label: str, reason: str):
+    def _af_auto_bomb_fail(self, frame, target: str, stage_label: str, reason: str,
+                           prefix: str = "AutoFarm"):
+        tag = ("%s %s" % (prefix, stage_label)).strip()
         shot = self._recognizer.save_shot(
             frame, "AutoFarm auto bomb fail", force=True,
             detail={"stage": stage_label, "target": target, "reason": reason})
-        self._log("AutoFarm %s 自动炸弹切换失败（目标 %s）：%s%s"
-                  % (stage_label, target, reason, diag.shot_suffix(shot)))
+        self._log("%s 自动炸弹切换失败（目标 %s）：%s%s"
+                  % (tag, target, reason, diag.shot_suffix(shot)))
 
     def _af_close_auto_bomb_panel(self, is_open) -> bool:
         for _ in range(2):
@@ -419,21 +421,23 @@ class AutoFarmScriptMixin:
                 return True
         return False
 
-    def _af_ensure_auto_bomb(self, target: str, stage_label: str) -> bool:
+    def _af_ensure_auto_bomb(self, target: str, stage_label: str,
+                             prefix: str = "AutoFarm") -> bool:
         """资源阶段最后一步：打开 Bomb 面板，把左上角 Auto 切到目标炸弹并确认绿底 Stop。"""
+        tag = ("%s %s" % (prefix, stage_label)).strip()
         pos = AUTO_BOMB_CELLS.get(target)
         if pos is None:
-            self._log("AutoFarm %s 自动炸弹：未知炸弹 %s，跳过" % (stage_label, target))
+            self._log("%s 自动炸弹：未知炸弹 %s，跳过" % (tag, target))
             return False
         if self._stop_flag.is_set() or self._round_invalid:
             return False
-        if not self._ensure_main("AutoFarm"):
-            self._log("AutoFarm %s 自动炸弹：不在主界面，跳过" % stage_label)
+        if not self._ensure_main(prefix):
+            self._log("%s 自动炸弹：不在主界面，跳过" % tag)
             return False
         tpl = self._template_for_match(AUTO_BOMB_PANEL_TEMPLATE)
         if tpl is None:
-            self._log("AutoFarm %s 自动炸弹：缺少 %s 模板，跳过"
-                      % (stage_label, AUTO_BOMB_PANEL_TEMPLATE))
+            self._log("%s 自动炸弹：缺少 %s 模板，跳过"
+                      % (tag, AUTO_BOMB_PANEL_TEMPLATE))
             return False
 
         def is_open(f):
@@ -450,7 +454,8 @@ class AutoFarmScriptMixin:
                 if before_fp is not None and frame is not None:
                     self._recovery.note_frozen(
                         before_fp, self._device.fingerprint(frame), "打开自动炸弹面板")
-                self._af_auto_bomb_fail(frame, target, stage_label, "打不开炸弹面板")
+                self._af_auto_bomb_fail(frame, target, stage_label, "打不开炸弹面板",
+                                        prefix=prefix)
                 return False
             panel_open = True
 
@@ -471,7 +476,8 @@ class AutoFarmScriptMixin:
                 if not hit:
                     self._af_auto_bomb_fail(
                         frame, target, stage_label,
-                        "选中目标炸弹后 Stop/Auto 按钮状态未知（%s）" % state)
+                        "选中目标炸弹后 Stop/Auto 按钮状态未知（%s）" % state,
+                        prefix=prefix)
                     return False
 
             def toggle_to(expect: str):
@@ -490,25 +496,27 @@ class AutoFarmScriptMixin:
                 ok, last_frame = toggle_to("stopped")
                 if not ok:
                     self._af_auto_bomb_fail(
-                        last_frame, target, stage_label, "点 Stop 后未变为红底 Auto")
+                        last_frame, target, stage_label, "点 Stop 后未变为红底 Auto",
+                        prefix=prefix)
                     return False
             ok, last_frame = toggle_to("running")
             if not ok:
                 self._af_auto_bomb_fail(
-                    last_frame, target, stage_label, "点 Auto 后未变为绿底 Stop")
+                    last_frame, target, stage_label, "点 Auto 后未变为绿底 Stop",
+                    prefix=prefix)
                 return False
             if not self._af_close_auto_bomb_panel(is_open):
                 self._af_auto_bomb_fail(
-                    last_frame, target, stage_label, "切换成功但关闭炸弹面板失败")
+                    last_frame, target, stage_label, "切换成功但关闭炸弹面板失败",
+                    prefix=prefix)
                 return False
             panel_open = False
-            self._log("AutoFarm %s 自动炸弹：已切到 %s（Auto 运行中）"
-                      % (stage_label, target))
+            self._log("%s 自动炸弹：已切到 %s（Auto 运行中）" % (tag, target))
             return True
         finally:
             if panel_open and not self._stop_flag.is_set() and not self._round_invalid:
                 if not self._af_close_auto_bomb_panel(is_open):
-                    self._log("AutoFarm %s 自动炸弹：失败后炸弹面板未能关闭" % stage_label)
+                    self._log("%s 自动炸弹：失败后炸弹面板未能关闭" % tag)
 
     # ---------- 无人机模板
 
