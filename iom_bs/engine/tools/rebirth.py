@@ -2,10 +2,10 @@
 """重生 小工具：挂机空档空闲时循环「Buy All → Contracts → 查 World Quest → 世界4 就重生」。
 
 进入空档先回主界面校对 5 套无人机、打开楼层 Auto、确认自动炸弹为转换炸弹，之后每 60 秒跑一轮：
-Upgrades 点两轮 Buy All（每击点一下确认变色、没生效补点，确认后等结算文字稳定）→
+Upgrades 每轮一次 adb 批量双连点 Buy All（未回红/橙态才补单点，随后等结算文字区相对基线有变化并稳定）→
 进 Contracts 保证 Buy Max 后不滚动点当前屏亮红可买项（点后变暗即停本轮）→
 回主界面 → OCR 主界面 World Quest 文字，出现（= 已到世界4）就 底部菜单 →
-Prestige 点两次 → 回主界面。暂停/让出期间倒计时冻结；出错自动关开关。
+Prestige 双连点一次下发 → 回主界面。暂停/让出期间倒计时冻结；出错自动关开关。
 """
 from __future__ import annotations
 
@@ -14,15 +14,15 @@ import time
 from ...config import TOOL_REBIRTH
 from ...game_json import DRONE_SUIT_NAMES
 from ...vision import (
-    REBIRTH_AUTO_POS, REBIRTH_BUY_ALL_FEEDBACK_TIMEOUT, REBIRTH_BUY_ALL_POS,
-    REBIRTH_BUY_ALL_ROUNDS, REBIRTH_BUY_ALL_SETTLE_INTERVAL,
+    REBIRTH_AUTO_POS, REBIRTH_BUY_ALL_FEEDBACK_TIMEOUT, REBIRTH_BUY_ALL_PAIR_GAP,
+    REBIRTH_BUY_ALL_POS, REBIRTH_BUY_ALL_ROUNDS, REBIRTH_BUY_ALL_SETTLE_INTERVAL,
     REBIRTH_BUY_ALL_SETTLE_QUIET, REBIRTH_BUY_ALL_SETTLE_TIMEOUT,
     REBIRTH_BUY_ALL_TAP_ATTEMPTS, REBIRTH_CONTRACT_BUY_X,
     REBIRTH_CONTRACT_CLICK_TIMEOUT, REBIRTH_CONTRACT_HOLD,
     REBIRTH_CONTRACT_MAX_CLICKS, REBIRTH_CONTRACT_MULT_POS,
     REBIRTH_CONTRACT_TAP_RETRY, REBIRTH_CONTRACTS_POS, REBIRTH_INTERVAL,
     REBIRTH_MENU_POS, REBIRTH_MIN_ROUND_REMAIN, REBIRTH_PAGE_TIMEOUT,
-    REBIRTH_PRESTIGE_ENTRY_POS, REBIRTH_PRESTIGE_POS, REBIRTH_PRESTIGE_TAPS,
+    REBIRTH_PRESTIGE_ENTRY_POS, REBIRTH_PRESTIGE_POS,
     REBIRTH_TAP_GAP, REBIRTH_UPGRADES_POS,
 )
 
@@ -192,7 +192,7 @@ class RebirthToolMixin:
         self._log("重生 第 %d 轮：主界面出现 World Quest（已到世界4），执行重生" % index)
         return self._rebirth_do_prestige()
 
-    # ---------- Upgrades Buy All（逐击确认 + 等结算稳定）
+    # ---------- Upgrades Buy All（双连点批量输入 + 文字区变化确认 + 等结算稳定）
 
     def _rebirth_buy_all_red(self, frame):
         """Buy All 红底就绪且不是橙色待确认。"""
@@ -208,7 +208,7 @@ class RebirthToolMixin:
         return ""
 
     def _rebirth_buy_all_once(self, round_no):
-        """一轮 Buy All：等红 → 点至变橙（待确认）→ 点至回红（执行）→ 等结算文字稳定。"""
+        """一轮 Buy All：等红 → 记文字区基线 → 双连点一次下发 → 确认回红 → 等结算稳定。"""
         hit, frame = self._poll_frame(self._recognizer.rebirth_buy_all_ready,
                                       REBIRTH_PAGE_TIMEOUT)
         if not hit:
@@ -216,17 +216,37 @@ class RebirthToolMixin:
                 return "aborted"
             return self._rebirth_fail(
                 "Upgrades Buy All 第 %d 轮前按钮不是红色" % round_no, frame)
-        reason = self._rebirth_buy_all_tap_until(
-            self._recognizer.rebirth_buy_all_pending,
-            "Upgrades Buy All 第 %d 轮第 1 击（红→橙）" % round_no)
+        before_patch = self._recognizer.rebirth_settle_patch(frame)
+        reason = self._rebirth_tap_pair(REBIRTH_BUY_ALL_POS, REBIRTH_BUY_ALL_PAIR_GAP)
         if reason:
             return reason
-        reason = self._rebirth_buy_all_tap_until(
-            self._rebirth_buy_all_red,
-            "Upgrades Buy All 第 %d 轮第 2 击（橙→红）" % round_no)
+        reason = self._rebirth_buy_all_confirm_after_pair(round_no)
         if reason:
             return reason
-        return self._rebirth_buy_all_wait_settled(round_no)
+        return self._rebirth_buy_all_wait_settled(round_no, before_patch)
+
+    def _rebirth_buy_all_confirm_after_pair(self, round_no):
+        """双连点返回后确认按钮落红；停在橙色待确认（第 1 击被吞）就单点补确认。"""
+        deadline = time.monotonic() + REBIRTH_BUY_ALL_FEEDBACK_TIMEOUT
+        last = None
+        while True:
+            frame = self._grab_checked(0.2)
+            if frame is not None:
+                last = frame
+                if self._rebirth_buy_all_red(frame):
+                    return ""
+                if self._recognizer.rebirth_buy_all_pending(frame):
+                    return self._rebirth_buy_all_tap_until(
+                        self._rebirth_buy_all_red,
+                        "Upgrades Buy All 第 %d 轮橙态补确认" % round_no)
+            if self._stop_flag.is_set() or self._round_invalid:
+                return "aborted"
+            if time.monotonic() >= deadline:
+                return self._rebirth_fail(
+                    "Upgrades Buy All 第 %d 轮双连点后 %.1f 秒内按钮未回红"
+                    % (round_no, REBIRTH_BUY_ALL_FEEDBACK_TIMEOUT), last)
+            if not self._sleep(0.15):
+                return "aborted"
 
     def _rebirth_buy_all_tap_until(self, check, label):
         """点 Buy All 直到 check(frame) 成立；没生效就补点（结算期点击被吞），多次仍不成立判失败。"""
@@ -245,10 +265,11 @@ class RebirthToolMixin:
         return self._rebirth_fail(
             "%s点了 %d 次按钮仍未变化" % (label, REBIRTH_BUY_ALL_TAP_ATTEMPTS), last)
 
-    def _rebirth_buy_all_wait_settled(self, round_no):
-        """确认回红后等结算：升级文字区连续多次抽样无变化算完成（避开背景动画误判）。"""
+    def _rebirth_buy_all_wait_settled(self, round_no, before_patch):
+        """确认回红后等结算：文字区须先相对点击前基线有变化，再连续多次无变化算完成。"""
         start = time.monotonic()
-        prev = None
+        changed_seen = False
+        prev = before_patch
         quiet = 0
         last = None
         while True:
@@ -256,17 +277,24 @@ class RebirthToolMixin:
             if frame is not None:
                 last = frame
                 patch = self._recognizer.rebirth_settle_patch(frame)
-                if prev is not None:
-                    if self._recognizer.rebirth_settle_changed(prev, patch):
+                if not changed_seen:
+                    if self._recognizer.rebirth_settle_changed(before_patch, patch):
+                        changed_seen = True
                         quiet = 0
-                    else:
-                        quiet += 1
+                elif self._recognizer.rebirth_settle_changed(prev, patch):
+                    quiet = 0
+                else:
+                    quiet += 1
                 prev = patch
-                if quiet >= REBIRTH_BUY_ALL_SETTLE_QUIET:
+                if changed_seen and quiet >= REBIRTH_BUY_ALL_SETTLE_QUIET:
                     self._log("重生 Upgrades Buy All 第 %d 轮已确认（结算稳定 %.1f 秒）"
                               % (round_no, time.monotonic() - start))
                     return ""
             if time.monotonic() - start >= REBIRTH_BUY_ALL_SETTLE_TIMEOUT:
+                if not changed_seen:
+                    return self._rebirth_fail(
+                        "Upgrades Buy All 第 %d 轮点 Buy All 后 %.0f 秒内升级文字区无变化"
+                        % (round_no, REBIRTH_BUY_ALL_SETTLE_TIMEOUT), last)
                 return self._rebirth_fail(
                     "Upgrades Buy All 第 %d 轮结算 %.0f 秒内文字区未稳定"
                     % (round_no, REBIRTH_BUY_ALL_SETTLE_TIMEOUT), last)
@@ -355,12 +383,9 @@ class RebirthToolMixin:
                                      "Prestige")
         if reason:
             return reason
-        for tap_no in range(REBIRTH_PRESTIGE_TAPS):
-            reason = self._rebirth_tap(REBIRTH_PRESTIGE_POS)
-            if reason:
-                return reason
-            if tap_no < REBIRTH_PRESTIGE_TAPS - 1 and not self._sleep(REBIRTH_TAP_GAP):
-                return "aborted"
+        reason = self._rebirth_tap_pair(REBIRTH_PRESTIGE_POS, REBIRTH_TAP_GAP)
+        if reason:
+            return reason
         self._rebirth_gap_prestiges += 1
         self._log("重生 已执行重生（本段空档累计 %d 次）" % self._rebirth_gap_prestiges)
         if not self._back_to_main(quiet=True):
@@ -370,6 +395,20 @@ class RebirthToolMixin:
         return ""
 
     # ---------- 单步动作
+
+    def _rebirth_tap_pair(self, pos, gap):
+        """同一按钮双连点合并成一条 adb 批量输入；成功返回空串，否则返回结束原因。"""
+        self._wait_resume()
+        if self._stop_flag.is_set() or self._round_invalid:
+            return "aborted"
+        x, y = self._scale_point(pos)
+        press_ms = int(max(40, round(self._press * 1000)))
+        ok = self._device.tap_batch([(x, y), (x, y)], press_ms=press_ms, gap=gap)
+        if ok:
+            return ""
+        if self._stop_flag.is_set() or self._round_invalid:
+            return "aborted"
+        return self._rebirth_fail("点击 %s 下发失败" % (pos,))
 
     def _rebirth_tap(self, pos):
         """点固定坐标；成功返回空串，否则返回结束原因 aborted / error。"""
