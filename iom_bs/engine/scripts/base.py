@@ -147,6 +147,10 @@ class SequenceScriptMixin:
                     return False
                 continue
 
+            if kind == "obelisk_result":
+                self._seq_obelisk_result(name, index, step)
+                continue
+
             if not self._seq_locate_and_act(name, index, step, templates,
                                             trigger_point):
                 return False
@@ -298,6 +302,15 @@ class SequenceScriptMixin:
                   % (name, index, self._step_label(step),
                      int(pos[0]), int(pos[1]), secs))
         return "hold"
+
+    def _seq_obelisk_result(self, name, index, step):
+        """Obelisk 长按结束后读本场伤害/剩余血量并写统计日志；诊断附加，失败不拦流程。"""
+        try:
+            self._report_obelisk_result(name, index)
+        except Exception as exc:
+            self._log("%s 第 %d 步：读取本场伤害/剩余血量异常：%s"
+                      % (name, index, exc))
+        return True
 
     def _seq_locate_and_act(self, name, index, step, templates,
                             trigger_point):

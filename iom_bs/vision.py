@@ -83,6 +83,7 @@ def _fixed_geometry():
                  "region": [300, 1300, 780, 1620], "threshold": 0.85, "wait": 0,
                  "scan_timeout": 1.5, "attack_region": [380, 1210, 320, 140],
                  "min_area": 6000, "pos": [540, 1277], "else_pos": [659, 1804]},
+                {"desc": "读取本场伤害与剩余血量", "kind": "obelisk_result", "wait": 0},
                 {"desc": "在战斗中直接点 Exit（固定坐标）", "pos": [1012, 527], "wait": 0.3},
                 {"desc": "点 Return To Mines（固定坐标）", "pos": [540, 1277], "wait": 0.5},
             ],
@@ -336,6 +337,15 @@ OB_RETURN_RED = 0.30
 OB_FIGHT_DURATION_BOX = (262, 616, 800, 668)
 # 没识别到 Fight Duration（放弃长按的轮次）时用的兜底冷却，避免连续开面板重试
 OB_FALLBACK_COOLDOWN = 35.0
+
+# Obelisk 战斗页（长按结束停在 Time Left 0:00）战果读数（1080×1920 基准，x1,y1,x2,y2；
+# 2.2.66 实测 1x OCR）：左上 Damage Dealt 面板是本场对 Obelisk 的累计伤害（"1.59qidc"）；
+# Obelisk Health 血条的百分比与剩余血量（"100%" / "32.2sxdc"，像素字体的 5 会漏读）；
+# Time Left 用来轮询战斗计时归零（"0:00"）。
+OB_DAMAGE_BOX = (100, 115, 430, 210)
+OB_HEALTH_BOX = (290, 450, 800, 510)
+OB_TIME_LEFT_BOX = (620, 350, 780, 405)
+OB_RESULT_WAIT_TIMEOUT = 2.0   # 长按结束后等 Time Left 归零的上限（秒）
 
 # 活动页底部第一排的五个按钮（Fight/Refinery/Training/Snowflakes/Rewards），
 # 主界面没有这一排。按钮是纯静态 UI，实测活动页像素差 0.0、主界面 60~90，比看返回按钮稳。

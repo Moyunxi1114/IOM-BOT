@@ -18,7 +18,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 | 挂机 | Founder&Lootfrog | 固定网格点击（无参数） |
 | 挂机 | Bomb | 按队列投弹（⚙ 队列编辑 13 种可重复 + 发完关闭面板） |
 | 挂机 | Drone | 无人机（⚙ 升级 / 买油 / 燃料三开关） |
-| 间隔 | Obelisk | 方尖碑长按（无参数；长按 = Fight Duration + 1 秒、冷却按 Fight Duration 自动算；仅间隔，不参与挂机） |
+| 间隔 | Obelisk | 方尖碑长按（无参数；长按 = Fight Duration + 1 秒、冷却按 Fight Duration 自动算；长按结束读本场伤害与剩余血量，在详细日志里给出预计还需约 N 次；仅间隔，不参与挂机） |
 | 间隔 | Event | 活动礼包拾取（⚙ 拾取模式；gift 模式每段执行间隔只进一次检查，无复查/沉寂） |
 | 间隔 | Arcanist | 奥术师资源切换（无参数） |
 | 间隔 | Codes | Wiki 兑换码自动兑换（⚙ 检查间隔 1–24 小时，默认 6；首次全量试兑 Wiki Reward Codes，之后每轮抓新码进游戏输入；状态存 `logs\codes-state.json`） |

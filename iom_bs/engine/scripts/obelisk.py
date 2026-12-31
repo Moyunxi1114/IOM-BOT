@@ -1,14 +1,60 @@
 # -*- coding: utf-8 -*-
-"""Obelisk 脚本流程：通用序列流程 + 动态冷却时间戳 + 完成回主界面确认。"""
+"""Obelisk 脚本流程：通用序列流程 + 动态冷却时间戳 + 完成回主界面确认 + 本场战果统计。"""
 from __future__ import annotations
 
+import math
 import time
 
-from ...vision import OB_FALLBACK_COOLDOWN
+from ...vision import OB_FALLBACK_COOLDOWN, OB_RESULT_WAIT_TIMEOUT
+
+
+def obelisk_runs_remaining(damage, remaining):
+    """按本场伤害估算还需打几次才打空剩余血量；数据无效返回 None。"""
+    try:
+        d = float(damage)
+        h = float(remaining)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(d) or not math.isfinite(h) or d <= 0 or h < 0:
+        return None
+    if h <= 0:
+        return 0
+    return int(math.ceil(h / d))
 
 
 class ObeliskScriptMixin:
-    """Obelisk 脚本流程：通用序列流程 + 动态冷却时间戳 + 完成回主界面确认。"""
+    """Obelisk 脚本流程：通用序列流程 + 动态冷却时间戳 + 完成回主界面确认 + 本场战果统计。"""
+
+    def _report_obelisk_result(self, name, index):
+        """长按结束后读战斗页本场伤害与剩余血量，写日志估算还需几次；读不到只记日志不拦流程。"""
+        _hit, frame = self._poll_frame(
+            lambda f: self._recognizer.obelisk_time_left_zero(f),
+            OB_RESULT_WAIT_TIMEOUT)
+        if frame is None:
+            self._log("%s 第 %d 步：取不到战斗结束画面，未统计本场伤害与剩余血量"
+                      % (name, index))
+            return
+        damage, damage_text = self._recognizer.obelisk_damage_dealt(frame)
+        remain, percent, remain_text = self._recognizer.obelisk_health(frame)
+        if damage is None or remain is None:
+            missing = "本场伤害" if damage is None else "剩余血量"
+            self._log("%s 第 %d 步：未识别到%s，不估算还需几次（Damage Dealt 原文 %s；"
+                      "Obelisk Health 原文 %s）"
+                      % (name, index, missing, damage_text or "空",
+                         remain_text or "空"))
+            return
+        runs = obelisk_runs_remaining(damage, remain)
+        if runs is None:
+            self._log("%s 第 %d 步：本场伤害 %s，伤害为 0，无法估算还需几次"
+                      % (name, index, damage_text))
+            return
+        pct = ("（%d%%）" % percent) if percent is not None else ""
+        if runs <= 0:
+            self._log("%s 第 %d 步：本场伤害 %s，剩余血量 %s%s，方尖碑已清空"
+                      % (name, index, damage_text, remain_text, pct))
+            return
+        self._log("%s 第 %d 步：本场伤害 %s，剩余血量 %s%s，预计还需约 %d 次"
+                  % (name, index, damage_text, remain_text, pct, runs))
 
     def _mark_obelisk_ran(self, name):
         if name != "Obelisk":
