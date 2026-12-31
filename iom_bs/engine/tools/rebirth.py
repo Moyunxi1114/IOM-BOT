@@ -3,7 +3,7 @@
 
 进入空档先回主界面校对 5 套无人机、打开楼层 Auto、确认自动炸弹为转换炸弹，之后每 60 秒跑一轮：
 Upgrades 每轮一次 adb 批量双连点 Buy All（未回红/橙态才补单点；两轮是兜底，确认点过即通过，
-第 1 轮确认回红后固定等 1 秒再做第 2 轮，第 2 轮确认回红后立即返回主界面、不再等结算）→
+第 1 轮确认回红后固定等 1 秒再做第 2 轮，第 2 轮确认回红后固定等 1 秒再返回主界面、不再等结算）→
 进 Contracts 保证 Buy Max 后不滚动点当前屏亮红可买项（点后变暗即停本轮）→
 回主界面 → OCR 主界面 World Quest 文字，出现（= 已到世界4）就 底部菜单 →
 Prestige 双连点一次下发 → 回主界面。暂停/让出期间倒计时冻结；出错自动关开关。
@@ -16,7 +16,8 @@ from ...config import TOOL_REBIRTH
 from ...game_json import DRONE_SUIT_NAMES
 from ...vision import (
     REBIRTH_AUTO_POS, REBIRTH_BUY_ALL_FEEDBACK_TIMEOUT,
-    REBIRTH_BUY_ALL_POS, REBIRTH_BUY_ALL_ROUNDS, REBIRTH_BUY_ALL_ROUND_GAP,
+    REBIRTH_BUY_ALL_POS, REBIRTH_BUY_ALL_RETURN_GAP, REBIRTH_BUY_ALL_ROUNDS,
+    REBIRTH_BUY_ALL_ROUND_GAP,
     REBIRTH_BUY_ALL_TAP_ATTEMPTS, REBIRTH_CONTRACT_BUY_X,
     REBIRTH_CONTRACT_CLICK_TIMEOUT, REBIRTH_CONTRACT_HOLD,
     REBIRTH_CONTRACT_MAX_CLICKS, REBIRTH_CONTRACT_MULT_POS,
@@ -191,7 +192,7 @@ class RebirthToolMixin:
         self._log("重生 第 %d 轮：主界面出现 World Quest（已到世界4），执行重生" % index)
         return self._rebirth_do_prestige()
 
-    # ---------- Upgrades Buy All（双连点批量输入 + 兜底两轮只确认点过，轮间固定 1 秒，第 2 轮确认后立即返回）
+    # ---------- Upgrades Buy All（双连点批量输入 + 兜底两轮只确认点过，轮间固定 1 秒，第 2 轮确认后等 1 秒返回）
 
     def _rebirth_buy_all_red(self, frame):
         """Buy All 红底就绪且不是橙色待确认。"""
@@ -210,7 +211,10 @@ class RebirthToolMixin:
                 if not self._sleep(REBIRTH_BUY_ALL_ROUND_GAP):
                     return "aborted"
             else:
-                self._log("重生 Upgrades Buy All 第 %d 轮已确认回红，立即返回主界面" % round_no)
+                self._log("重生 Upgrades Buy All 第 %d 轮已确认回红，等待 %.1f 秒后返回主界面"
+                          % (round_no, REBIRTH_BUY_ALL_RETURN_GAP))
+                if not self._sleep(REBIRTH_BUY_ALL_RETURN_GAP):
+                    return "aborted"
         return ""
 
     def _rebirth_buy_all_once(self, round_no):

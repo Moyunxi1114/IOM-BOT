@@ -970,6 +970,7 @@ REBIRTH_BUY_ALL_RED_MIN = 0.55             # 红占比 ≥ 此值算 Buy All 红
 REBIRTH_BUY_ALL_ORANGE_MIN = 0.55          # 橙占比 ≥ 此值算 Buy All 橙色待确认（录屏实测橙态 0.64~0.79、红态 0.00）
 REBIRTH_BUY_ALL_ROUNDS = 2                 # 每轮进 Upgrades 做两轮 Buy All（第 2 轮兜底，只要求确认点过）
 REBIRTH_BUY_ALL_ROUND_GAP = 1.0            # 两轮 Buy All 轮间固定等待（第 1 轮确认回红后等 1 秒再做第 2 轮，实测真实购买 CD 约 1 秒）
+REBIRTH_BUY_ALL_RETURN_GAP = 1.0           # 第 2 轮 Buy All 确认回红后返回主界面前的固定等待（秒）
 REBIRTH_BUY_ALL_FEEDBACK_TIMEOUT = 0.9     # 单次点击后轮询按钮变色上限（秒）
 REBIRTH_BUY_ALL_TAP_ATTEMPTS = 4           # 单次点击未变色时最多点几次（含第 1 次，被结算吞掉的点击靠补点补回）
 REBIRTH_MENU_POS = (539, 1816)             # 主界面底部菜单
