@@ -99,7 +99,7 @@ class RebirthToolCard(Card):
 
         self._desc = QLabel(
             "挂机空档里循环刷 Dwarf (Upgrades 买镐子) 和 Rabbit (完成 Contract) 的宠物等级：\n"
-            "无人机（熊/灵药/链式/虚空/钓鱼） + 开楼层 Auto → 每 1 分钟 Buy All 两轮、"
+            "无人机（熊/灵药/链式/虚空/米达斯） + 开楼层 Auto → 每 1 分钟 Buy All 两轮、"
             "进 Contracts → 主界面出现 World Quest 时重生。", self)
         self._desc.setObjectName("Faint")
         self._desc.setWordWrap(True)

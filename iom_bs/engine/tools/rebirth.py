@@ -26,8 +26,8 @@ from ...vision import (
     REBIRTH_TAP_GAP, REBIRTH_UPGRADES_POS,
 )
 
-# 无人机 5 套：Bomb Bear / Chain Bomber / Elixir / Void / Angler（下标见 game_json.DRONE_SUITS）
-REBIRTH_DRONE_SUITS = tuple(DRONE_SUIT_NAMES[i] for i in (0, 1, 6, 7, 8))
+# 无人机 5 套：Bomb Bear / Chain Bomber / Midas / Elixir / Void（下标见 game_json.DRONE_SUITS）
+REBIRTH_DRONE_SUITS = tuple(DRONE_SUIT_NAMES[i] for i in (0, 1, 2, 6, 7))
 # 空档入口确认的自动炸弹：转换炸弹
 REBIRTH_AUTO_BOMB = "Transmuter Bomb (G)"
 
