@@ -939,6 +939,30 @@ RELICS_READ_RETRY_WAIT = 0.15              # 重读前等待（秒）
 RELICS_READ_OCR_SCALE = 2                  # OCR 裁剪放大倍率
 RELICS_MIN_ROUND_REMAIN = 30.0             # 空档剩余不足这么多秒就不再开新一轮重抽
 
+# 重生 小工具（Upgrades Buy All / Contracts / Prestige / 主界面 World Quest，基准 1080×1920）
+REBIRTH_UPGRADES_POS = (240, 1813)         # 主界面底栏第 2 快捷按钮 Upgrades
+REBIRTH_CONTRACTS_POS = (360, 1813)        # 主界面底栏第 3 快捷按钮 Contracts
+REBIRTH_BUY_ALL_POS = (888, 1710)          # Upgrades 页右下角 Buy All（每次点两下确认）
+REBIRTH_BUY_ALL_BOX = (818, 1680, 960, 1746)   # Buy All 按钮判定框 x1, y1, x2, y2
+REBIRTH_BUY_ALL_RED_MIN = 0.55             # 红占比 ≥ 此值算 Buy All 红色待点（实测 Upgrades 0.726，其它页 ≤0.459）
+REBIRTH_BUY_ALL_TAPS = 4                   # 两轮 Buy All，每轮 2 次确认
+REBIRTH_MENU_POS = (539, 1816)             # 主界面底部菜单
+REBIRTH_PRESTIGE_ENTRY_POS = (200, 297)    # 底部菜单 Prestige 入口
+REBIRTH_PRESTIGE_POS = (540, 685)          # Prestige 页红色 Prestige 按钮（点两次）
+REBIRTH_PRESTIGE_BOX = (400, 660, 680, 710)   # Prestige 按钮判定框 x1, y1, x2, y2
+REBIRTH_PRESTIGE_RED_MIN = 0.55            # 红占比 ≥ 此值算 Prestige 页就绪（实测 0.844，其它页 ≤0.289）
+REBIRTH_PRESTIGE_TAPS = 2
+REBIRTH_AUTO_POS = (1012, 1014)            # 主界面右侧楼层 Auto（自动下一层）
+REBIRTH_AUTO_BOX = (976, 990, 1048, 1040)  # Auto 判定框 x1, y1, x2, y2
+REBIRTH_AUTO_GREEN_MIN = 0.10              # 绿色像素占比 ≥ 此值判已开启（实测开 0.2444 / 关 0.0000）
+REBIRTH_WQ_BOX = (300, 90, 760, 480)       # 主界面 World Quest 文字 OCR 区 x1, y1, x2, y2（世界4 实测 y 270~307）
+REBIRTH_WQ_OCR_SCALE = 2                   # World Quest OCR 放大倍率
+REBIRTH_CONTRACT_HOLD = 0.5                # 进 Contracts 页后停留（秒）再返回
+REBIRTH_TAP_GAP = 0.45                     # 同按钮连点间隔（秒）
+REBIRTH_PAGE_TIMEOUT = 1.6                 # 点入口后等页面就绪上限（秒）
+REBIRTH_INTERVAL = 60.0                    # 两轮之间的间隔（秒；暂停/空档外不计）
+REBIRTH_MIN_ROUND_REMAIN = 20.0            # 空档剩余不足这么多秒就不再开新一轮
+
 # Cards 自动合成（基准 1080×1920，见 UI 元素表 09-Cards.md）
 CARD_COMBINE_MENU_POS = (539, 1816)          # 主界面底部菜单
 CARD_COMBINE_ENTRY_POS = (200, 657)          # 菜单展开后的 Cards 入口

@@ -27,7 +27,7 @@ from . import APP_NAME, APP_VERSION
 from .app import autostart_enabled, install_crash_log, set_autostart
 from .config import (
     AUTOFARM_STATE_PATH, CARD_SHOT_DIR, ICON_PATH, LOGS_DIR, TEMPLATE_DIR,
-    TOOL_RELICS, load_config, save_config,
+    TOOL_REBIRTH, TOOL_RELICS, load_config, save_config,
 )
 from .contracts import EngineCallbacks, RunSnapshot
 from .control import ControlError, encode_reply, execute, parse_request
@@ -413,7 +413,10 @@ class _MainApp:
 
     def ctl_tool_set(self, tool_id: str, values: dict) -> dict:
         old = copy.deepcopy(self.cfg)
-        self.cfg.tools.relics_refresh.update(values)
+        target = {TOOL_RELICS: self.cfg.tools.relics_refresh,
+                  TOOL_REBIRTH: self.cfg.tools.rebirth}.get(tool_id)
+        if target is not None:
+            target.update(values)
         summary = "tools set %s %s" % (
             tool_id, " ".join("%s=%s" % (k, _fmt_value(v)) for k, v in values.items()))
         self._ctl_commit(old, summary)
@@ -669,6 +672,8 @@ class _MainApp:
         """引擎达标/出错后通知：把工具开关关掉、写回配置并同步引擎与界面。"""
         if tool_id == TOOL_RELICS:
             self.cfg.tools.relics_refresh["enabled"] = False
+        elif tool_id == TOOL_REBIRTH:
+            self.cfg.tools.rebirth["enabled"] = False
         try:
             ok = save_config(self.cfg, log=self.bus.publish)
         except Exception as exc:

@@ -129,6 +129,7 @@ TOOL_RELICS = "relics_refresh"
 RELICS_AVG_DEFAULT = 15000
 RELICS_AVG_MIN = 1
 RELICS_AVG_MAX = 999999
+TOOL_REBIRTH = "rebirth"
 
 
 def normalize_script_partition(order, gap_order, names=None):
@@ -192,6 +193,7 @@ def default_config() -> dict:
         "tools": {
             "relics_refresh": {"enabled": False,
                                "average_denominator": RELICS_AVG_DEFAULT},
+            TOOL_REBIRTH: {"enabled": False},
         },
     }
 
@@ -235,6 +237,7 @@ class ScriptsConfig:
 @dataclass
 class ToolsConfig:
     relics_refresh: dict
+    rebirth: dict
 
 
 @dataclass
@@ -276,7 +279,10 @@ class Config:
                 "gap_order": list(self.scripts.gap_order),
                 "items": copy.deepcopy(self.scripts.items),
             },
-            "tools": {"relics_refresh": copy.deepcopy(self.tools.relics_refresh)},
+            "tools": {
+                "relics_refresh": copy.deepcopy(self.tools.relics_refresh),
+                TOOL_REBIRTH: copy.deepcopy(self.tools.rebirth),
+            },
         }
 
     def item(self, name: str) -> dict:
@@ -479,11 +485,21 @@ def config_from_dict(data, warnings: list | None = None) -> Config:
     denominator = max(RELICS_AVG_MIN, min(RELICS_AVG_MAX, _take(
         relic_raw, "average_denominator", d_relic["average_denominator"], warnings,
         "tools.relics_refresh.average_denominator")))
+    d_rebirth = defaults["tools"][TOOL_REBIRTH]
+    rebirth_raw = tools_raw.get(TOOL_REBIRTH)
+    if not isinstance(rebirth_raw, dict):
+        if rebirth_raw is not None:
+            warnings.append("tools.%s 不是对象，已回退默认值" % TOOL_REBIRTH)
+        rebirth_raw = {}
+    rebirth = {
+        "enabled": _take(rebirth_raw, "enabled", d_rebirth["enabled"], warnings,
+                         "tools.%s.enabled" % TOOL_REBIRTH),
+    }
     tools = ToolsConfig(relics_refresh={
         "enabled": _take(relic_raw, "enabled", d_relic["enabled"], warnings,
                          "tools.relics_refresh.enabled"),
         "average_denominator": int(denominator),
-    })
+    }, rebirth=rebirth)
     return Config(
         version=CONFIG_VERSION,
         engine=engine,

@@ -33,35 +33,29 @@ class RelicsToolMixin:
             denominator = RELICS_AVG_DEFAULT
         return enabled, denominator
 
-    def _tool_pending(self):
+    def _relics_pending(self):
         """开关打开且本次挂机还没达标/出错停用过，空档里可以跑这个工具。"""
         with self._lock:
             tool = (self._cfg.get("tools") or {}).get(TOOL_RELICS) or {}
             return bool(tool.get("enabled", False)) and TOOL_RELICS not in self._tools_done
 
-    def _tool_can_start(self, deadline, pause_base):
-        """空档剩余够开一轮重抽才跑（不够就留给下一段空档）。"""
-        return (self._tool_pending()
-                and self._gap_remaining(deadline, pause_base)
-                >= RELICS_MIN_ROUND_REMAIN)
-
-    def _mark_tool_done(self):
+    def _mark_tool_done(self, tool_id=TOOL_RELICS):
         with self._lock:
-            self._tools_done.add(TOOL_RELICS)
+            self._tools_done.add(tool_id)
 
-    def _notify_tool_off(self):
+    def _notify_tool_off(self, tool_id=TOOL_RELICS):
         """达标/出错：标记本次挂机不再跑，并通知控制器把开关关掉写回配置。"""
-        self._mark_tool_done()
+        self._mark_tool_done(tool_id)
         cb = self._callbacks.on_tool_off
         if cb is not None:
             try:
-                cb(TOOL_RELICS)
+                cb(tool_id)
             except Exception:
                 pass
 
     # ---------- 空档入口
 
-    def _run_gap_tool(self, deadline, pause_base, yield_fn=None):
+    def _run_relics_gap_tool(self, deadline, pause_base, yield_fn=None):
         """空档空闲时跑 relics刷新，直到达标 / 停用 / 到点 / yield_fn 到期让出。
 
         非停止状态下结束都先退回主界面，交回间隔调度继续；返回结束原因。

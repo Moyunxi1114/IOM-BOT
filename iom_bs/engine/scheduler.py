@@ -18,7 +18,7 @@ from .. import diag
 from ..codes import format_clock, load_codes_state
 from ..config import (
     CARD_SHOT_DIR, CODES_INTERVAL_MAX_HOURS, CODES_ITEM,
-    CODES_STATE_PATH, EVENT_ITEM, ITEM_NAMES, TOOL_RELICS,
+    CODES_STATE_PATH, EVENT_ITEM, ITEM_NAMES, TOOL_REBIRTH, TOOL_RELICS,
     normalize_script_partition,
 )
 from ..contracts import (
@@ -32,7 +32,8 @@ from ..script_registry import (
     GAP_ONCE_ITEMS, NO_TEMPLATE_ITEMS, script_spec_issues,
 )
 from ..vision import (
-    EVENT_EXIT_POS, OB_EXIT_POS, OB_RETURN_POS, Viewport,
+    EVENT_EXIT_POS, OB_EXIT_POS, OB_RETURN_POS, REBIRTH_MIN_ROUND_REMAIN,
+    RELICS_MIN_ROUND_REMAIN, Viewport,
     build_geometry, essence_spec_issues, load_essence_icons,
     load_event_templates, load_templates, match_one, prepare_templates,
 )
@@ -46,10 +47,10 @@ from .scripts import (
 )
 from .scripts.event import GapReason, event_mode
 from .state import MainRoundState, RunState
-from .tools import RelicsToolMixin
+from .tools import RebirthToolMixin, RelicsToolMixin
 
 # 空档小结固定字段顺序（其余脚本按登记顺序追加在后）
-GAP_SUMMARY_ORDER = ("Arcanist", "relics", "Event")
+GAP_SUMMARY_ORDER = ("Arcanist", "relics", "Event", "重生")
 
 
 def format_minutes(seconds: float) -> str:
@@ -75,7 +76,7 @@ def round_summary_text(round_no: int, completed: int, total: int, skips,
 
 def gap_summary_text(notes: dict[str, str], event_enabled: bool, event_total: int,
                      seconds: float) -> str:
-    """空档小结文案：已知字段按固定顺序（Arcanist→relics→Event），其余按登记顺序。"""
+    """空档小结文案：已知字段按固定顺序（Arcanist→relics→Event→重生），其余按登记顺序。"""
     values = dict(notes or {})
     if event_enabled and "Event" not in values:
         values["Event"] = "Event 拾取 %d" % max(0, int(event_total))
@@ -127,6 +128,7 @@ class Engine(
     ObeliskScriptMixin,
     SequenceScriptMixin,
     RelicsToolMixin,
+    RebirthToolMixin,
     threading.Thread,
 ):
     """识别引擎线程。on_log(text, item) / on_hit(name, total) 在后台线程里调用，
@@ -184,6 +186,11 @@ class Engine(
         self._gap_notes = {}
         # 本空档内 Obelisk 成功完成次数（_run_gap_cycle 入口清零，供空档小结）
         self._obelisk_gap_done = 0
+        # 重生 小工具：距下轮剩余秒数（暂停/空档外冻结）、本段空档是否跑过与统计
+        self._rebirth_remain = 0.0
+        self._rebirth_gap_ran = False
+        self._rebirth_gap_rounds = 0
+        self._rebirth_gap_prestiges = 0
         # AutoFarm 主循环轮次冷却：还需跳过的轮数（内存态，重启归零；关→开开关清零）
         # _autofarm_ran_round_no = 实际运行轮的本轮序号（state.rounds，0 起），用于轮作废重来时不吃 CD
         self._autofarm_cd_left = 0
@@ -245,6 +252,8 @@ class Engine(
         with self._lock:
             prev_enabled = bool((((self._cfg.get("tools") or {}).get(TOOL_RELICS)
                                   or {}).get("enabled")))
+            prev_rebirth = bool((((self._cfg.get("tools") or {}).get(TOOL_REBIRTH)
+                                  or {}).get("enabled")))
             prev_af = bool((((self._cfg.get("items") or {}).get("AutoFarm")
                              or {}).get("enabled", True)))
             self._cfg = cfg
@@ -254,6 +263,11 @@ class Engine(
             if tool.get("enabled") and not prev_enabled:
                 # 用户重新打开工具开关（关→开）：清掉上一轮达标/出错标记，重新待跑
                 self._tools_done.discard(TOOL_RELICS)
+            rebirth_tool = (cfg.get("tools") or {}).get(TOOL_REBIRTH) or {}
+            if rebirth_tool.get("enabled") and not prev_rebirth:
+                # 重生 关→开：清掉出错标记，新一轮空档立即跑第 1 轮
+                self._tools_done.discard(TOOL_REBIRTH)
+                self._rebirth_remain = 0.0
             now_af = bool((((cfg.get("items") or {}).get("AutoFarm")
                             or {}).get("enabled", True)))
             if now_af and not prev_af:
@@ -962,6 +976,30 @@ class Engine(
         self._state_update(gap_total=0.0, gap_deadline_monotonic=0.0,
                            gap_pause_base=0.0, **state_fields)
 
+    # ---------- 工具页小工具分发（空档空闲时）
+
+    def _tool_pending(self):
+        return self._relics_pending() or self._rebirth_pending()
+
+    def _tool_can_start(self, deadline, pause_base):
+        """空档剩余够开一轮小工具才跑；relics刷新 优先于 重生。"""
+        if not self._tool_pending():
+            return False
+        remaining = self._gap_remaining(deadline, pause_base)
+        if self._relics_pending() and remaining >= RELICS_MIN_ROUND_REMAIN:
+            return True
+        return (self._rebirth_pending()
+                and remaining >= REBIRTH_MIN_ROUND_REMAIN)
+
+    def _run_gap_tool(self, deadline, pause_base, yield_fn=None):
+        remaining = self._gap_remaining(deadline, pause_base)
+        if self._relics_pending() and remaining >= RELICS_MIN_ROUND_REMAIN:
+            return self._run_relics_gap_tool(deadline, pause_base, yield_fn)
+        if (self._rebirth_pending()
+                and remaining >= REBIRTH_MIN_ROUND_REMAIN):
+            return self._run_rebirth_gap_tool(deadline, pause_base, yield_fn)
+        return "skipped"
+
     def _gap_wait(self, seconds):
         end = time.monotonic() + max(0.0, float(seconds))
         while not self._stop_flag.is_set():
@@ -1093,6 +1131,9 @@ class Engine(
         start_names = self._enabled_gap_names()
         self._gap_notes = {}
         self._obelisk_gap_done = 0
+        self._rebirth_gap_ran = False
+        self._rebirth_gap_rounds = 0
+        self._rebirth_gap_prestiges = 0
         self._state_update(phase=("gap_scripts" if start_names else "gap_wait"))
         self._set_current(None, None)
         if start_names and announce:
@@ -1231,6 +1272,8 @@ class Engine(
             if self._obelisk_gap_done:
                 self._gap_notes["Obelisk"] = ("Obelisk 完成 %d 次"
                                               % self._obelisk_gap_done)
+            if self._rebirth_gap_ran:
+                self._note_gap("重生", "%d 次" % self._rebirth_gap_prestiges)
             used = max(0.0, float(seconds) - self._gap_remaining(deadline, pause_base))
             gap_note = gap_summary_text(
                 self._gap_notes, EVENT_ITEM in start_names or event_ran,

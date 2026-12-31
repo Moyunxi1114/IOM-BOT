@@ -330,7 +330,8 @@ class GameActionsMixin:
 
     # ---------- 无人机 Suits
 
-    def _switch_drone_suits(self, target_suits: list[str]) -> bool:
+    def _switch_drone_suits(self, target_suits: list[str],
+                            label: str = "AutoFarm") -> bool:
         """Suits 页差量切换（先卸多余再装缺少，每次点击后按 2px 白条复核）。"""
         want = [s for s in target_suits if s in DRONE_SUIT_INDEX]
         stats = self._af_game_stats()
@@ -338,11 +339,11 @@ class GameActionsMixin:
             owned = owned_drones_from_stats(stats)
             want = [s for s in want if s in owned][:drone_slot_cap_from_stats(stats)]
         if not want:
-            self._log("AutoFarm 无人机 Suits：无可用目标套装")
+            self._log("%s 无人机 Suits：无可用目标套装" % label)
             return False
         if self._stop_flag.is_set() or self._round_invalid:
             return False
-        if not self._ensure_main("AutoFarm"):
+        if not self._ensure_main(label):
             return False
         entered = False
         try:
@@ -376,7 +377,7 @@ class GameActionsMixin:
             want_set = set(want)
             cur_set = set(current)
             if cur_set == want_set:
-                self._log("AutoFarm 无人机 Suits 已与目标一致，无需切换")
+                self._log("%s 无人机 Suits 已与目标一致，无需切换" % label)
                 return True
 
             def toggle(suit, expect_set):
@@ -421,11 +422,11 @@ class GameActionsMixin:
                 after_set = set(self._recognizer.read_drone_suits_equipped(check)) if check is not None else set()
             if after_set != want_set:
                 shot = self._recognizer.save_shot(check, "AutoFarm drone suits mismatch", force=True)
-                self._log("AutoFarm 无人机配置复核不一致（目标 %s / 实际 %s）%s"
-                          % ("、".join(want), "、".join(sorted(after_set)) or "空",
+                self._log("%s 无人机配置复核不一致（目标 %s / 实际 %s）%s"
+                          % (label, "、".join(want), "、".join(sorted(after_set)) or "空",
                              (" ｜ 截图：" + shot) if shot else ""))
                 return False
-            self._log("AutoFarm 无人机配置已切换：%s" % "、".join(want))
+            self._log("%s 无人机配置已切换：%s" % (label, "、".join(want)))
             return True
         finally:
             if entered and not self._stop_flag.is_set() and not self._round_invalid:

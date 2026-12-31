@@ -19,7 +19,7 @@ from .config import (
     CODES_INTERVAL_MIN_HOURS, EVENT_MODES,
     PAUSE_MINUTES_MAX, RELICS_AVG_MAX, RELICS_AVG_MIN, STARGAZE_THRESHOLD_DECIMALS,
     STARGAZE_THRESHOLD_MAX, STARGAZE_THRESHOLD_MIN, STARGAZE_THRESHOLD_UNITS,
-    TOOL_RELICS, default_config,
+    TOOL_RELICS, TOOL_REBIRTH, default_config,
 )
 from .script_registry import (
     GAP_ONLY_ITEMS, ITEM_NAMES, MAIN_ONLY_ITEMS, PARAM_SCRIPTS,
@@ -98,6 +98,9 @@ TOOL_PARAM_SPECS = {
     TOOL_RELICS: {
         "enabled": BoolField(),
         "average_denominator": IntField(RELICS_AVG_MIN, RELICS_AVG_MAX),
+    },
+    TOOL_REBIRTH: {
+        "enabled": BoolField(),
     },
 }
 
@@ -301,12 +304,12 @@ def param_schema_issues() -> list:
     for name in PARAM_SPECS:
         if name not in PARAM_SCRIPTS:
             issues.append("参数 schema 登记了未启用参数窗的脚本 %s" % name)
-    tool_specs = set(TOOL_PARAM_SPECS.get(TOOL_RELICS, {}))
-    tool_want = set(d["tools"][TOOL_RELICS])
-    if tool_specs != tool_want:
-        issues.append("工具 schema 与默认项不一致：多 %s，缺 %s"
-                      % (sorted(tool_specs - tool_want),
-                         sorted(tool_want - tool_specs)))
+    for tool_id in sorted(set(TOOL_PARAM_SPECS) | set(d["tools"])):
+        specs = set(TOOL_PARAM_SPECS.get(tool_id, {}))
+        want = set(d["tools"].get(tool_id, {}))
+        if specs != want:
+            issues.append("工具 %s schema 与默认项不一致：多 %s，缺 %s"
+                          % (tool_id, sorted(specs - want), sorted(want - specs)))
     setting_keys = set(SETTINGS_SPECS)
     want_setting_keys = {"auto_start", "adb_path", "adb_serial", "interval_ms",
                          "item_timeout", "run_once_timeout", "card_shot",
