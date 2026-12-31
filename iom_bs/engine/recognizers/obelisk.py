@@ -10,7 +10,8 @@ import numpy as np
 from ...game_json import parse_game_number
 from ...vision import (
     OB_DAMAGE_BOX, OB_EXIT_BOX, OB_EXIT_RED, OB_FIGHT_DURATION_BOX,
-    OB_HEALTH_BOX, OB_RETURN_BOX, OB_RETURN_RED, OB_TIME_LEFT_BOX,
+    OB_HEALTH_BOX, OB_LOW_DAMAGE_RED, OB_LOW_DAMAGE_WARN_BOX,
+    OB_PICKAXE_VALUE_BOX, OB_RETURN_BOX, OB_RETURN_RED, OB_TIME_LEFT_BOX,
 )
 from .base import RecognizerBase
 
@@ -116,6 +117,27 @@ class ObeliskRecognizer(RecognizerBase):
         rr = core[:, :, 2].astype(np.int16)
         white = (rr > 190) & (gg > 190) & (bb > 190)
         return float(white.mean()) >= 0.06
+
+    def obelisk_damage_below_armor(self, frame):
+        """Fight 页是否出现「Pickaxe Damage 低于 Armor」警告。
+
+        两个提示同时命中才算：右上角 Pickaxe Damage 数值变红、Attack 按钮右侧
+        红字警告框；正常页两处红像素占比实测均为 0，阈值取 2%。
+        """
+        if frame is None or getattr(frame, "size", 0) == 0:
+            return False
+        for box in (OB_PICKAXE_VALUE_BOX, OB_LOW_DAMAGE_WARN_BOX):
+            x1, y1, x2, y2 = self._viewport.xyxy(box, frame.shape[:2])
+            patch = frame[max(0, y1):max(0, y2), max(0, x1):max(0, x2)]
+            if patch.size == 0:
+                return False
+            b = patch[:, :, 0].astype(np.int16)
+            g = patch[:, :, 1].astype(np.int16)
+            r = patch[:, :, 2].astype(np.int16)
+            red = (r >= 150) & (g <= 100) & (b <= 100)
+            if float(red.mean()) < OB_LOW_DAMAGE_RED:
+                return False
+        return True
 
     def is_ob_settle(self, frame):
         """判断是不是 Obelisk 奖励/结算页：中间大红按钮写着 Return To Mines。

@@ -24,6 +24,10 @@ class SequenceScriptMixin:
             self._obelisk_dyn_fight = None
         ok = self._run_sequence(name, item, templates, (cx, cy))
         cost = time.monotonic() - t0
+        if ok == "disabled":
+            # 已识别的状态：伤害低于 Armor 自动关开关并返回主界面，不计完成也不记失败
+            self._note_gap(name, "伤害低于 Armor，已自动关闭开关")
+            return self._finish_action(name, done)
         if ok and name == "Obelisk" and not self._obelisk_confirm_main():
             ok = False
         if ok:
@@ -143,6 +147,8 @@ class SequenceScriptMixin:
                     name, index, step, item, templates)
                 if outcome == "claimed":
                     return True
+                if outcome == "disabled":
+                    return "disabled"
                 if outcome == "stop":
                     return False
                 continue
@@ -233,8 +239,10 @@ class SequenceScriptMixin:
     def _seq_claim_or_attack(self, name, index, step, item, templates):
         """同一帧同时识别 ClaimVictory 和 Attack 亮红。
 
-        返回 claimed=已领奖并提前结束，hold=已长按继续后续步骤，stop=冷却返回。
-        ClaimVictory 优先；未出现时按最后一帧的 Attack 红色状态决定长按或返回。
+        返回 claimed=已领奖并提前结束，disabled=识别到稿伤低于 Armor 已自动关开关，
+        hold=已长按继续后续步骤，stop=冷却返回。
+        ClaimVictory 优先；Obelisk 再判伤害低于 Armor 警告；未出现时按最后一帧的
+        Attack 红色状态决定长按或返回。
         """
         tpl_name = step.get("template") or "ClaimVictory"
         tpl = self._template_for_match(tpl_name)
@@ -266,6 +274,15 @@ class SequenceScriptMixin:
                         self._early_claimed = True
                         self._disable_item(name)
                         return "claimed"
+                if (name == "Obelisk"
+                        and self._recognizer.obelisk_damage_below_armor(frame)):
+                    self._log(
+                        "%s 第 %d 步：%s —— 识别到伤害低于 Armor（右上角稿伤红字 + "
+                        "按钮右侧红字警告），自动关闭 %s 启用开关并返回主界面，本轮结束"
+                        % (name, index, self._step_label(step), name))
+                    self._disable_item(name)
+                    self._leave_and_stop(name, step)
+                    return "disabled"
                 attack_hit = self._detect_red_button(attack_step, frame=frame)
             if time.monotonic() >= deadline:
                 break

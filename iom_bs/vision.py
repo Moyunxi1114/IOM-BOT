@@ -332,6 +332,15 @@ OB_RETURN_POS = (540, 1277)
 OB_RETURN_BOX = (350, 1185, 730, 1395)   # x1,y1,x2,y2，实测 1x OCR 读出 Return To Mines
 OB_RETURN_RED = 0.30
 
+# Obelisk Fight 页「Pickaxe Damage 低于 Armor」警告（1080×1920 基准，x1,y1,x2,y2）：
+# 右上角 Pickaxe Damage 数值变红（2026-12-31 现场红像素 5.24%，正常页 07_Obelisk 0%）；
+# Attack 按钮右侧红字警告框（"Warning: Pickaxe Damage is lower than Obelisk Armor!"，
+# 现场红像素 6.59%，正常页 0%）；红字实测 RGB≈(230,1,0)，不能用红底按钮的 red_ratio
+# （上限 210）判，两个区域都要达到阈值才算处于该状态。
+OB_PICKAXE_VALUE_BOX = (810, 195, 1000, 240)
+OB_LOW_DAMAGE_WARN_BOX = (740, 1180, 1010, 1500)
+OB_LOW_DAMAGE_RED = 0.02
+
 # Obelisk Stats 卡第 4 行「Fight Duration: M:SS」（1080×1920 基准，x1,y1,x2,y2；
 # 19:11 现场截图实测行亮像素 y 628–655 / x 316–755，3x 放大 OCR 读出整行）。
 OB_FIGHT_DURATION_BOX = (262, 616, 800, 668)

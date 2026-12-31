@@ -60,7 +60,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 每次完整一轮结束、每段执行间隔结束会多写一条蓝色小结（详细与精简都可见）：
 
 - 轮次小结：`第 N 轮小结：完成 4/5 · 跳过 1（Bomb 打不开面板）· 命中 11 · gift 0 · 用时 7.6 分钟`
-- 空档小结：`空档小结：Arcanist Dense→Jagged · relics 达标 · Event 拾取 1 · 重生 1 次 · Obelisk 完成 8 次 · 用时 15 分钟`（本段跑过 重生 小工具带 `重生 N 次`，0 次也写、没跑过不记；空档内 Obelisk 成功完成时带 `Obelisk 完成 N 次`，0 次不写；没有任何间隔脚本结论时写「无间隔脚本触发」）
+- 空档小结：`空档小结：Arcanist Dense→Jagged · relics 达标 · Event 拾取 1 · 重生 1 次 · Obelisk 完成 8 次 · 用时 15 分钟`（本段跑过 重生 小工具带 `重生 N 次`，0 次也写、没跑过不记；空档内 Obelisk 成功完成时带 `Obelisk 完成 N 次`，0 次不写；识别到伤害低于 Armor 自动关开关时带 `Obelisk 伤害低于 Armor，已自动关闭开关`；没有任何间隔脚本结论时写「无间隔脚本触发」）
 
 右栏（窗口较窄时自动隐藏）：
 
@@ -84,7 +84,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 - **Event**：拾取模式（`resource_gift` 资源+gift / `snowflake_resource_gift` 雪花+资源+gift（当前占位，尚无雪花模板，等同 `resource_gift`） / `gift` 仅 gift）。gift 模式每段执行间隔只进一次活动页检查并拾取 gift（没有 5 分钟复查、没有沉寂时间），检查完该段空档剩余时间空闲（可跑 relics 小工具）。
 - **Codes**：检查间隔（小时，1–24，默认 6）——距上次检查满 N 小时才抓一次 Wiki；重启后按 `logs\codes-state.json` 里的 `next_check_at` 续期。
 - Store 的图标绿色填充阈值 `min_fill`（默认 0.5，范围 0–1）目前在 `config.json` 的 `scripts.items.Store.min_fill` 修改。
-- Obelisk 没有参数窗：每次长按前读取面板上的 Fight Duration（`M:SS`），长按秒数 = 识别时长 + 1 秒，固定冷却 = 识别时长 × 0.51 向上取整（如 1:19 = 79 秒 → 长按 80 秒、冷却 41 秒）；读不到 Fight Duration 时放弃本轮长按并点返回回主界面（该轮冷却按 35 秒）；流程结束会确认回到主界面，没回到会尝试退回，退回失败记本轮跳过。
+- Obelisk 没有参数窗：每次长按前读取面板上的 Fight Duration（`M:SS`），长按秒数 = 识别时长 + 1 秒，固定冷却 = 识别时长 × 0.51 向上取整（如 1:19 = 79 秒 → 长按 80 秒、冷却 41 秒）；读不到 Fight Duration 时放弃本轮长按并点返回回主界面（该轮冷却按 35 秒）；流程结束会确认回到主界面，没回到会尝试退回，退回失败记本轮跳过。打开 Obelisk 战斗页时若识别到伤害低于 Armor（右上角稿伤数值变红 + Attack 按钮右侧红字警告框，两处同时命中），自动关闭 Obelisk 启用开关并点返回回主界面，不长按空打；该情况按已处理记录（不记本轮跳过、不保存失败截图），空档小结写 `Obelisk 伤害低于 Armor，已自动关闭开关`。
 - Obelisk 战果记录：长按结束后（点 Exit 前）读战斗页上的 `Damage Dealt`（本场对 Obelisk 造成的伤害）和 `Obelisk Health`（剩余血量百分比与数值），在详细日志里记一行，例如 `Obelisk 第 3 步：本场伤害 1.59qidc，剩余血量 32.2sxdc（100%），预计还需约 20252 次`；次数按“剩余血量 ÷ 本场伤害”向上取整，以本场伤害为基准估算，不写精简视图；读不到数字或伤害为 0 时只记一行说明，不影响本轮流程。
 
 **Codes 自动兑换口径**：
@@ -152,7 +152,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 | Founder&Lootfrog | 挂机 | 固定网格点击（无识别器）。 |
 | Bomb | 挂机 | 按队列逐枚投放炸弹，可选发完关闭面板。 |
 | Drone | 挂机 | 无人机升级 / 买油 / 加燃料。 |
-| Obelisk | 间隔 | 空档里长按方尖碑；长按/冷却按面板 Fight Duration 自动算，长按结束记录本场伤害、剩余血量并估算还需约 N 次（仅详细日志，无参数窗）。 |
+| Obelisk | 间隔 | 空档里长按方尖碑；长按/冷却按面板 Fight Duration 自动算，长按结束记录本场伤害、剩余血量并估算还需约 N 次（仅详细日志，无参数窗）；识别到伤害低于 Armor 时自动关闭 Obelisk 启用开关并返回主界面。 |
 | Event | 间隔 | 空档里进活动页按拾取模式拾取礼包；gift 模式每段执行间隔只进一次（看有没有 gift、有就捡，不复查、无沉寂）。 |
 | Arcanist | 间隔 | 打开背包把资源切到当前最少的一种：顺序与背包一致、不循环、并列选 A、已是最少则不变、只执行一遍；仅在需要切换且剩余血量低于 30% 时先等战斗结束。 |
 | Codes | 间隔 | 读取 Wiki Codes 页 Reward Codes，发现新码（或首次全量）后进游戏 Options → Codes，逐字母点击游戏键盘输入并提交兑换；按检查间隔或 30 分钟重试等待。 |
