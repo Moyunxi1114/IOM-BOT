@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """relics刷新 小工具：挂机空档空闲时打开 Relics 重抽并开箱，直到 Your Average 达标。
 
-流程全部固定坐标点击，识别点：Summary 页 OCR 读 1/N、重置后 Open All 亮起判定可点、
+流程全部固定坐标点击，识别点：Summary 页 OCR 读 1/N（读不出时点识别区关掉 Summary / 挡屏弹层，
+再点一次 Summary 重开重读，仍读不出才判失败）、重置后 Open All 亮起判定可点、
 点击后右侧词条数值区出现变化判定开箱已启动（没生效补点，最多 3 次）、
 Open All 变暗判定开箱结束。关闭开关只在轮次边界退出：正在进行的开箱会等变暗完成再退回主界面。
 达标或出错后通知控制器关闭开关并写回配置。
@@ -12,10 +13,10 @@ import time
 
 from ...config import RELICS_AVG_DEFAULT, TOOL_RELICS
 from ...vision import (
-    RELICS_BUY_200_POS, RELICS_ENTRY_POS, RELICS_MENU_POS,
+    RELICS_AVG_TAP_POS, RELICS_BUY_200_POS, RELICS_ENTRY_POS, RELICS_MENU_POS,
     RELICS_MIN_ROUND_REMAIN, RELICS_OPENALL_FEEDBACK_TIMEOUT, RELICS_OPENALL_POLL,
     RELICS_OPENALL_READY_TIMEOUT, RELICS_OPENALL_TAP_ATTEMPTS, RELICS_OPENALL_TIMEOUT,
-    RELICS_OPEN_ALL_POS, RELICS_READ_RETRY_WAIT, RELICS_READ_TRIES,
+    RELICS_OPEN_ALL_POS, RELICS_READ_REOPEN_TRIES, RELICS_READ_RETRY_WAIT, RELICS_READ_TRIES,
     RELICS_REROLL_POS, RELICS_SUMMARY_CLOSE_POS, RELICS_SUMMARY_POS,
 )
 
@@ -93,11 +94,20 @@ class RelicsToolMixin:
             if not enabled:
                 self._log("relics刷新 已停用，退出让出（已刷新 %d 次）" % rerolls)
                 return "disabled"
-            # 1) 打开 Summary 读 Your Average
-            reason = self._relics_tap(RELICS_SUMMARY_POS)
-            if reason:
-                return reason
-            value, frame, text = self._relics_read_average()
+            # 1) 打开 Summary 读 Your Average；读不出时点识别区关掉 Summary / 挡屏弹层，再点一次 Summary 重开重读
+            for reopen in range(RELICS_READ_REOPEN_TRIES + 1):
+                reason = self._relics_tap(RELICS_SUMMARY_POS)
+                if reason:
+                    return reason
+                value, frame, text = self._relics_read_average()
+                if value is not None:
+                    break
+                if reopen < RELICS_READ_REOPEN_TRIES:
+                    self._log("relics刷新 没认出 Your Average（最后读到「%s」），点识别区关掉弹层后重开 Summary 重读"
+                              % ((text or "").strip() or "空"))
+                    reason = self._relics_tap(RELICS_AVG_TAP_POS)
+                    if reason:
+                        return reason
             if value is None:
                 return self._relics_fail(
                     "读取 Your Average 失败（连续 %d 次没认出 1/N，最后读到「%s」）"

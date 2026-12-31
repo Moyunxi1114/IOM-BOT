@@ -942,6 +942,8 @@ RELICS_REROLL_POS = (220, 237)             # Reroll 按钮（展开 200 钻下�
 RELICS_BUY_200_POS = (884, 497)            # 200 钻确认按钮（同按钮双连点：第一击变橙待确认，第二击才扣钻；0.10 秒已实测）
 RELICS_OPEN_ALL_POS = (860, 237)           # Open All 开箱
 RELICS_AVG_BOX = (764, 1430, 1020, 1502)   # Divine 档 Your Average 数字 OCR 区 x1, y1, x2, y2
+RELICS_AVG_TAP_POS = ((RELICS_AVG_BOX[0] + RELICS_AVG_BOX[2]) // 2,
+                      (RELICS_AVG_BOX[1] + RELICS_AVG_BOX[3]) // 2)  # 识别区中心：读不出 Your Average 时点它关掉 Summary / 挡屏弹层
 RELICS_OPENALL_BOX = (766, 186, 954, 288)  # Open All 按钮红占比判定框 x1, y1, x2, y2
 RELICS_OPENALL_DIM_MAX = 0.10              # 红占比低于此值算开箱结束（实测 0.608 → 0.000）
 RELICS_OPENALL_READY_MIN = 0.55            # 红占比 ≥ 此值算重置完成/Open All 可点（实测 0.606，过渡暗态 ≤0.18）
@@ -954,6 +956,7 @@ RELICS_LIST_CHANGE_MIN = 0.02              # 变化像素占比 ≥ 此值算开
 RELICS_OPENALL_POLL = 0.25                 # 开箱轮询间隔（秒）
 RELICS_OPENALL_TIMEOUT = 120.0             # 等开箱结束上限（秒）
 RELICS_READ_TRIES = 3                      # Your Average 最多读几次（每次重截一帧）
+RELICS_READ_REOPEN_TRIES = 1               # 读不出时点识别区关掉弹层、再点 Summary 重开重读的最多轮数
 RELICS_READ_RETRY_WAIT = 0.15              # 重读前等待（秒）
 RELICS_READ_OCR_SCALE = 2                  # OCR 裁剪放大倍率
 RELICS_MIN_ROUND_REMAIN = 30.0             # 空档剩余不足这么多秒就不再开新一轮重抽
