@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "source": "Idle Obelisk Miner Wiki / Xaika1/obelisk-tracker (CC BY-NC-SA 4.0); in-game order verified 2026-12-26",
+  "source": "Idle Obelisk Miner Wiki / Xaika1/obelisk-tracker (CC BY-NC-SA 4.0); in-game order verified 2026-12-26; Bombs/Drones/Misc card titles aligned to live UI 2027-01-01",
   "categories": [
     {
       "name": "Ores",
@@ -192,8 +192,8 @@
       "cards": [
         "Basic Bomb",
         "Chain Bomb",
-        "Bomb of Plenty",
-        "Exp Bomb",
+        "Plenty Bomb",
+        "Experience Bomb",
         "MEGABOMB",
         "Infinity Bomb",
         "Transmuter Bomb",
@@ -250,7 +250,7 @@
         "Yummy Pizza",
         "Lootfrog",
         "Golden Lootfrog",
-        "Big Lootfrog",
+        "Big Frog",
         "Floor 73",
         "Relic",
         "Bone",
@@ -268,7 +268,7 @@
       "name": "Drones",
       "dynamic": false,
       "cards": [
-        "Bear Drone",
+        "Bomb Bear Drone",
         "Chain Drone",
         "Midas Drone",
         "Frogger Drone",
