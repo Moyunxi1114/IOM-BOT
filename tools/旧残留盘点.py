@@ -24,7 +24,7 @@ TPL_DIR = ROOT / "templates"
 CONFIG_PATH = ROOT / "config.json"
 DOCS = [ROOT / "README.md", ROOT / "技术说明.md"]
 # 目录整体加载、文件名是数据键（字模）的目录，不做单文件引用检查
-WHOLESALE_TPL_DIRS = {"LootbugCounterDigits", "essence"}
+WHOLESALE_TPL_DIRS = {"essence"}
 IMG_EXTS = (".png", ".jpg", ".jpeg", ".bmp")
 # Qt 事件/虚函数重写：子类实现、由框架回调，不算无人引用
 QT_OVERRIDES = {

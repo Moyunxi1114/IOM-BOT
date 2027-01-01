@@ -9,9 +9,9 @@ import time
 import cv2
 import numpy as np
 
-from ... import diag
-from ...vision import match_one, crop_region, load_lootbug_counter_digits
-from .base import RecognizerBase, LOOTBUG_COUNTER_MIN_SCORE, LOOTBUG_COUNTER_NUM_H, LOOTBUG_COUNTER_NUM_W, LOOTBUG_COUNTER_REGION, LOOTBUG_DIGIT_MIN_SCORE
+from ... import diag, font_ocr
+from ...vision import match_one, crop_region
+from .base import RecognizerBase, LOOTBUG_COUNTER_FONT_MIN_SCORE, LOOTBUG_COUNTER_MIN_SCORE, LOOTBUG_COUNTER_NUM_H, LOOTBUG_COUNTER_NUM_W, LOOTBUG_COUNTER_REGION
 
 
 class DroneRecognizer(RecognizerBase):
@@ -87,15 +87,18 @@ class DroneRecognizer(RecognizerBase):
         right = max(b[0] + b[2] for b in boxes)
         top = min(b[1] for b in boxes)
         bottom = max(b[1] + b[3] for b in boxes)
-        tight = crop[max(0, top - 2):bottom + 2,
-                     max(0, left - 2):right + 2]
+        yt0, yt1 = max(0, top - 2), bottom + 2
+        xt0, xt1 = max(0, left - 2), right + 2
+        tight = crop[yt0:yt1, xt0:xt1]
         if tight.size == 0:
             return None
+        # 紧裁区内的数字墨迹：白阈值降到 140 保住「4」斜笔的 1px 抗锯齿边
+        glyph_mask = ((b > 140) & (g > 140) & (r > 140))[yt0:yt1, xt0:xt1]
 
         # RapidOCR 主用（2~4 位数字读得准，单个数字容易读空/误读）；
-        # 左栏自己的 0~9 二值字模兜底，OCR 读成功时只比对记不一致日志留证。
+        # 官方游戏字模（FontSize12×2）兜底，OCR 读成功时只比对记不一致日志留证。
         ocr_value = self._lootbug_counter_ocr(tight)
-        glyph_value = self._lootbug_counter_glyphs(mask, boxes, sx, sy)
+        glyph_value = self._lootbug_counter_glyphs(glyph_mask, sx, sy)
         if ocr_value is not None:
             if glyph_value is not None and glyph_value != ocr_value:
                 mark = [{"rect": [round(x0 / sx), round(y0 / sy),
@@ -134,49 +137,23 @@ class DroneRecognizer(RecognizerBase):
                 return int(text_digits)
         return None
 
-    def _lootbug_counter_glyphs(self, mask, boxes, sx, sy):
-        """0~9 二值字模逐个比对计数（OCR 兜底）；读不出返回 None。"""
-        glyphs = getattr(self, "_lootbug_counter_digits", None)
-        if glyphs is None:
-            glyphs = load_lootbug_counter_digits()
-            self._lootbug_counter_digits = glyphs
-        if not glyphs:
+    def _lootbug_counter_glyphs(self, tight_mask, sx, sy):
+        """FontSize12×2 官方字模识别计数（OCR 兜底）；读不出返回 None。"""
+        if abs(sx - 1) > 0.01 or abs(sy - 1) > 0.01:
+            gw = max(1, int(round(tight_mask.shape[1] / sx)))
+            gh = max(1, int(round(tight_mask.shape[0] / sy)))
+            tight_mask = cv2.resize(tight_mask.astype(np.uint8), (gw, gh),
+                                    interpolation=cv2.INTER_NEAREST)
+        try:
+            read = font_ocr.recognize(tight_mask, font="FontSize12", scale=2,
+                                      charset="0123456789")
+        except (OSError, KeyError, ValueError):
             return None
-        chars = []
-        for bx, by, bw, bh, _ in boxes:
-            glyph = mask[by:by + bh, bx:bx + bw].copy()
-            if abs(sx - 1) > 0.01 or abs(sy - 1) > 0.01:
-                gw = max(1, int(round(bw / sx)))
-                gh = max(1, int(round(bh / sy)))
-                glyph = cv2.resize(glyph, (gw, gh),
-                                   interpolation=cv2.INTER_NEAREST)
-            best, best_score = "?", 0.0
-            for char, tpl_glyph in glyphs.items():
-                score = self._glyph_iou(glyph, tpl_glyph)
-                if score > best_score:
-                    best, best_score = char, score
-            if best_score >= LOOTBUG_DIGIT_MIN_SCORE:
-                chars.append(best)
-        if chars and len(chars) <= 5:
-            return int("".join(chars))
+        text = read.text.replace(" ", "")
+        if (read.score >= LOOTBUG_COUNTER_FONT_MIN_SCORE
+                and text.isdigit() and len(text) <= 5):
+            return int(text)
         return None
-
-    @staticmethod
-    def _glyph_pad(glyph, canvas_h=26, canvas_w=18):
-        out = np.zeros((canvas_h, canvas_w), np.uint8)
-        gh, gw = glyph.shape[:2]
-        gh = min(gh, canvas_h)
-        gw = min(gw, canvas_w)
-        y0 = (canvas_h - gh) // 2
-        x0 = (canvas_w - gw) // 2
-        out[y0:y0 + gh, x0:x0 + gw] = glyph[:gh, :gw]
-        return out
-
-    def _glyph_iou(self, a, b):
-        pa = self._glyph_pad(a) > 0
-        pb = self._glyph_pad(b) > 0
-        union = int((pa | pb).sum())
-        return float((pa & pb).sum()) / union if union else 0.0
 
     @staticmethod
     def _time_crop(frame, region):

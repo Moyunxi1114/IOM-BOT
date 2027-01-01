@@ -217,7 +217,7 @@ F:\IOM-BS-BOT\
     ui\                          theme、main_window、tray、log_model、card_compendium_dialog、pages\、widgets\
   data\                          AutoFarm 静态数据表（statue_costs.json、stargazing_data.json、best_floor_data.json）与卡牌图鉴运行数据 card_compendium.json（运行期生成，不入库）
   models\rapidocr\               OCR 外置模型（不打包进 EXE）
-  templates\                     模板与子目录（essence / event / LootbugCounterDigits）
+  templates\                     模板与子目录（essence / event / GameFonts）
   tools\pack_entry.py            打包入口（PyInstaller 用；源码运行用 python -m iom_bs）
   tools\旧残留盘点.py             只读残留盘点
   docs\                          screenshots\、preview.png

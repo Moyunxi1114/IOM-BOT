@@ -283,21 +283,7 @@ def template_at_scale(template, scale, near_one=1e-6):
                       interpolation=cv2.INTER_AREA)
 
 
-# Lootbug 计数用的 0~9 字模，OCR 读不出时兜底，放在 templates\LootbugCounterDigits 里
-LOOTBUG_DIGIT_DIR = os.path.join(TEMPLATE_DIR, "LootbugCounterDigits")
 ESSENCE_ICON_DIR = os.path.join(TEMPLATE_DIR, "essence")
-
-
-def load_lootbug_counter_digits():
-    """读 templates\\LootbugCounterDigits 下的 0~9 字模（左栏同字体，二值图）。"""
-    glyphs = {}
-    for stem, image in _load_images_from_dir(
-            LOOTBUG_DIGIT_DIR,
-            lambda s: len(s) == 1 and s in "0123456789").items():
-        if image.ndim == 3:
-            image = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        glyphs[stem] = ((image > 170) * 255).astype(np.uint8)
-    return glyphs
 
 
 def load_essence_icons():
