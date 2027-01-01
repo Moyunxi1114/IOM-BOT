@@ -2,7 +2,7 @@
 
 Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStacks 模拟器）。截屏、点击、滑动全部走 `adb`，不占用电脑键鼠，模拟器最小化或放后台也能跑。
 
-- 当前版本：**v1.05**（IOM-BOT，独立工程 `F:\IOM-BS-BOT`；旧版助手 v1.31 不互通）。
+- 当前版本：**v1.06**（IOM-BOT，独立工程 `F:\IOM-BS-BOT`；旧版助手 v1.31 不互通）。
 - 技术栈：Python 3.14 + PySide6（浅樱粉侧栏）+ OpenCV 模板匹配 + RapidOCRLite + curl_cffi（Codes 抓取 Wiki）+ QSystemTrayIcon；PyInstaller 目录版（`--onedir`）打包为 `IOM-BOT.exe`。
 
 ![方案 B · 运行日志页](docs/preview.png)
@@ -25,7 +25,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 ## 二、启动与主窗口
 
 - 启动：双击根目录 `IOM-BOT.exe`（目录版，`_internal\` 需与 EXE 同目录）。同一时间只允许一个实例，再次打开会唤出已开窗口。
-- 标题栏：图标 + **IOM-BOT** + **v1.05** 徽章 + 右侧状态胶囊（已停止 / 运行中 / 已暂停 / 正在停止… / 异常停止）+ `─` + `✕`。
+- 标题栏：图标 + **IOM-BOT** + **v1.06** 徽章 + 右侧状态胶囊（已停止 / 运行中 / 已暂停 / 正在停止… / 异常停止）+ `─` + `✕`。
   - `─`：收进托盘，挂机继续运行（首次会气泡提示一次）。
   - `✕`（或 Alt+F4）：彻底退出——先停引擎，再保存配置与窗口位置，撤托盘后退出。
   - 拖动标题栏移动窗口；拖动窗口边缘缩放（最小 980×640）；窗口被拖出屏幕时会自动收回贴合工作区。
