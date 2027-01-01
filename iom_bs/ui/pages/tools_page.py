@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
-"""工具页：小工具卡片（启用开关 + 达标分母设置），修改即时保存并同步引擎。"""
+"""工具页：小工具卡片（启用开关 + 目标世界 / 达标分母设置），修改即时保存并同步引擎。"""
 
 from __future__ import annotations
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
+    QComboBox, QHBoxLayout, QLabel, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from ...config import (
+    REBIRTH_TARGET_WORLD_DEFAULT, REBIRTH_TARGET_WORLDS,
     RELICS_AVG_DEFAULT, RELICS_AVG_MAX, RELICS_AVG_MIN, TOOL_REBIRTH, TOOL_RELICS,
 )
 from ..theme import THEME
@@ -85,11 +86,13 @@ class RelicsToolCard(Card):
 
 
 class RebirthToolCard(Card):
-    """重生 小工具卡片：启用开关 + 循环内容说明（无额外参数）。"""
+    """重生 小工具卡片：启用开关 + 目标世界下拉框 + 循环内容说明。"""
 
     enabled_changed = Signal(bool)
+    target_changed = Signal(int)
 
-    def __init__(self, enabled: bool = False, parent=None):
+    def __init__(self, enabled: bool = False,
+                 target_world: int = REBIRTH_TARGET_WORLD_DEFAULT, parent=None):
         super().__init__("重生", parent, icon="\uE72C", shadow=True)
         self._enabled = bool(enabled)
 
@@ -100,10 +103,27 @@ class RebirthToolCard(Card):
         self._desc = QLabel(
             "挂机空档里循环刷 Dwarf (Upgrades 买镐子) 和 Rabbit (完成 Contract) 的宠物等级：\n"
             "无人机（熊/灵药/链式/虚空/米达斯） + 开楼层 Auto → 每 1 分钟 Buy All 两轮、"
-            "进 Contracts → 主界面出现 World Quest 时重生。", self)
+            "进 Contracts → 到达目标世界时重生。", self)
         self._desc.setObjectName("Faint")
         self._desc.setWordWrap(True)
         self.add(self._desc)
+
+        target_row = QHBoxLayout()
+        target_row.setSpacing(8)
+        self._target_lead = QLabel("目标世界", self)
+        target_row.addWidget(self._target_lead)
+        self._target = QComboBox(self)
+        self._target.setFixedWidth(110)
+        for world in REBIRTH_TARGET_WORLDS:
+            self._target.addItem("世界 %d" % world, int(world))
+        self._target.setCurrentIndex(max(0, self._target.findData(int(target_world))))
+        self._target.currentIndexChanged.connect(self._on_target)
+        target_row.addWidget(self._target)
+        self._target_tip = QLabel(
+            "每轮点楼层按钮，打开弹窗判当前世界", self)
+        self._target_tip.setObjectName("Faint")
+        target_row.addWidget(self._target_tip, 1)
+        self.add_layout(target_row)
 
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -120,14 +140,31 @@ class RebirthToolCard(Card):
         self.set_enabled_visual(checked)
         self.enabled_changed.emit(checked)
 
+    def _on_target(self, _index: int):
+        value = self._target.currentData()
+        if value is not None:
+            self.target_changed.emit(int(value))
+
     def set_enabled(self, enabled: bool):
         """静默同步开关（不触发 enabled_changed），供引擎自动关闭/刷新配置用。"""
         self._switch.setChecked(bool(enabled))
         self.set_enabled_visual(bool(enabled))
 
+    def set_target(self, value: int):
+        """静默同步目标世界（不触发 target_changed）。"""
+        idx = self._target.findData(int(value))
+        if idx >= 0:
+            self._target.blockSignals(True)
+            self._target.setCurrentIndex(idx)
+            self._target.blockSignals(False)
+
     def set_enabled_visual(self, enabled: bool):
         self._enabled = bool(enabled)
         self._desc.setStyleSheet(
+            "color:%s;" % (THEME.text_dim if enabled else THEME.text_faint))
+        self._target_lead.setStyleSheet(
+            "font-weight:600; color:%s;" % (THEME.text if enabled else THEME.text_faint))
+        self._target_tip.setStyleSheet(
             "color:%s;" % (THEME.text_dim if enabled else THEME.text_faint))
         self._lead.setStyleSheet(
             "font-weight:600; color:%s;" % (THEME.text if enabled else THEME.text_faint))
@@ -149,6 +186,7 @@ class ToolsPage(QWidget):
         self._relic_card.enabled_changed.connect(self._on_relic_enabled)
         self._relic_card.target_changed.connect(self._on_relic_target)
         self._rebirth_card.enabled_changed.connect(self._on_rebirth_enabled)
+        self._rebirth_card.target_changed.connect(self._on_rebirth_target)
 
     def _build_ui(self):
         outer = QHBoxLayout(self)
@@ -188,6 +226,8 @@ class ToolsPage(QWidget):
         self._relic_card.set_enabled(bool(tool.get("enabled", False)))
         self._relic_card.set_target(int(tool.get("average_denominator", RELICS_AVG_DEFAULT)))
         self._rebirth_card.set_enabled(bool(self.cfg.tools.rebirth.get("enabled", False)))
+        self._rebirth_card.set_target(int(self.cfg.tools.rebirth.get(
+            "target_world", REBIRTH_TARGET_WORLD_DEFAULT)))
 
     def _on_relic_enabled(self, checked: bool):
         self.cfg.tools.relics_refresh["enabled"] = bool(checked)
@@ -199,6 +239,10 @@ class ToolsPage(QWidget):
 
     def _on_rebirth_enabled(self, checked: bool):
         self.cfg.tools.rebirth["enabled"] = bool(checked)
+        self.config_changed.emit()
+
+    def _on_rebirth_target(self, value: int):
+        self.cfg.tools.rebirth["target_world"] = int(value)
         self.config_changed.emit()
 
     def set_tool_enabled(self, tool_id: str, enabled: bool):

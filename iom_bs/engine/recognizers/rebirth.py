@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
-"""重生 小工具识别器：World Quest 文字、楼层 Auto 开态、Buy All / Prestige 页面就绪、Contracts 可买行。"""
+"""重生 小工具识别器：楼层 Auto 开态、Buy All / Prestige 页面就绪、Contracts 可买行。"""
 from __future__ import annotations
-
-import re
 
 import cv2
 import numpy as np
@@ -18,7 +16,6 @@ from ...vision import (
     REBIRTH_CONTRACT_ROW_MIN_H, REBIRTH_CONTRACT_SIG_CHANGE_MIN,
     REBIRTH_CONTRACT_SIG_PIXEL_DIFF,
     REBIRTH_PRESTIGE_BOX, REBIRTH_PRESTIGE_RED_MIN,
-    REBIRTH_WQ_BOX, REBIRTH_WQ_OCR_SCALE,
 )
 from .base import RecognizerBase
 
@@ -79,20 +76,6 @@ class RebirthRecognizer(RecognizerBase):
         if frame is None:
             return False
         return self.red_ratio(frame, REBIRTH_PRESTIGE_BOX) >= REBIRTH_PRESTIGE_RED_MIN
-
-    def rebirth_world_quest_visible(self, frame):
-        """主界面顶部 Modifiers 面板里是否出现 World Quest（当前在世界4）。"""
-        if frame is None:
-            return False
-        x1, y1, x2, y2 = self._viewport.xyxy(REBIRTH_WQ_BOX, frame.shape[:2])
-        crop = frame[y1:y2, x1:x2]
-        if crop.size == 0:
-            return False
-        scale = REBIRTH_WQ_OCR_SCALE
-        big = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-        text = " ".join(str(part[-1]) for part in self._rapid_ocr_lines(big))
-        letters = re.sub(r"[^a-z]", "", text.lower())
-        return "worldquest" in letters
 
     def rebirth_contract_max_selected(self, frame):
         """Contracts 底栏 Buy Max 是否绿底选中。"""

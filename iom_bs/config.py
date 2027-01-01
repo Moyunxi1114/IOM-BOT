@@ -130,6 +130,8 @@ RELICS_AVG_DEFAULT = 15000
 RELICS_AVG_MIN = 1
 RELICS_AVG_MAX = 999999
 TOOL_REBIRTH = "rebirth"
+REBIRTH_TARGET_WORLDS = (2, 3, 4)
+REBIRTH_TARGET_WORLD_DEFAULT = 4
 
 
 def normalize_script_partition(order, gap_order, names=None):
@@ -193,7 +195,8 @@ def default_config() -> dict:
         "tools": {
             "relics_refresh": {"enabled": False,
                                "average_denominator": RELICS_AVG_DEFAULT},
-            TOOL_REBIRTH: {"enabled": False},
+            TOOL_REBIRTH: {"enabled": False,
+                           "target_world": REBIRTH_TARGET_WORLD_DEFAULT},
         },
     }
 
@@ -491,9 +494,16 @@ def config_from_dict(data, warnings: list | None = None) -> Config:
         if rebirth_raw is not None:
             warnings.append("tools.%s 不是对象，已回退默认值" % TOOL_REBIRTH)
         rebirth_raw = {}
+    target_world = _take(rebirth_raw, "target_world", d_rebirth["target_world"],
+                         warnings, "tools.%s.target_world" % TOOL_REBIRTH)
+    if target_world not in REBIRTH_TARGET_WORLDS:
+        warnings.append("tools.%s.target_world 只能是 2/3/4，已回退默认值 %d"
+                        % (TOOL_REBIRTH, REBIRTH_TARGET_WORLD_DEFAULT))
+        target_world = REBIRTH_TARGET_WORLD_DEFAULT
     rebirth = {
         "enabled": _take(rebirth_raw, "enabled", d_rebirth["enabled"], warnings,
                          "tools.%s.enabled" % TOOL_REBIRTH),
+        "target_world": int(target_world),
     }
     tools = ToolsConfig(relics_refresh={
         "enabled": _take(relic_raw, "enabled", d_relic["enabled"], warnings,

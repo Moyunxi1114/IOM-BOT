@@ -1,20 +1,23 @@
 # -*- coding: utf-8 -*-
-"""重生 小工具：挂机空档空闲时循环「Buy All → Contracts → 查 World Quest → 世界4 就重生」。
+"""重生 小工具：挂机空档空闲时循环「Buy All → Contracts → 查目标世界 → 到达就重生」。
 
 进入空档先回主界面校对 5 套无人机、打开楼层 Auto、确认自动炸弹为转换炸弹，之后每 60 秒跑一轮：
 Upgrades 每轮一次 adb 批量双连点 Buy All（未回红/橙态才补单点；两轮是兜底，确认点过即通过，
 第 1 轮确认回红后固定等 1 秒再做第 2 轮，第 2 轮确认回红后固定等 1 秒再返回主界面、不再等结算）→
 进 Contracts 保证 Buy Max 后不滚动点当前屏亮红可买项（点后变暗即停本轮）→
-回主界面 → OCR 主界面 World Quest 文字，出现（= 已到世界4）就 底部菜单 →
-Prestige 双连点一次下发 → 回主界面。暂停/让出期间倒计时冻结；出错自动关开关。
+回主界面 → 点楼层切换按钮打开楼层弹窗读当前世界一次，当前世界 ≥ 目标世界（2/3/4）即触发 →
+底部菜单 → Prestige 双连点一次下发 → 回主界面。暂停/让出期间倒计时冻结；出错自动关开关。
 """
 from __future__ import annotations
 
 import time
 
-from ...config import TOOL_REBIRTH
+from ...config import (
+    REBIRTH_TARGET_WORLDS, REBIRTH_TARGET_WORLD_DEFAULT, TOOL_REBIRTH,
+)
 from ...game_json import DRONE_SUIT_NAMES
 from ...vision import (
+    FLOOR_BTN_POS, FLOOR_CLOSE_POS,
     REBIRTH_AUTO_POS, REBIRTH_BUY_ALL_FEEDBACK_TIMEOUT,
     REBIRTH_BUY_ALL_POS, REBIRTH_BUY_ALL_RETURN_GAP, REBIRTH_BUY_ALL_ROUNDS,
     REBIRTH_BUY_ALL_ROUND_GAP,
@@ -33,7 +36,7 @@ REBIRTH_AUTO_BOMB = "Transmuter Bomb (G)"
 
 
 class RebirthToolMixin:
-    """重生：空档里每 60 秒攒升级 / 卡 contract，到世界4 就 Prestige 重生，循环到手动关。"""
+    """重生：空档里每 60 秒攒升级 / 卡 contract，到达目标世界就 Prestige 重生，循环到手动关。"""
 
     # ---------- 配置与待跑判定
 
@@ -47,6 +50,16 @@ class RebirthToolMixin:
         with self._lock:
             tool = (self._cfg.get("tools") or {}).get(TOOL_REBIRTH) or {}
             return bool(tool.get("enabled", False))
+
+    def _rebirth_target_world(self):
+        with self._lock:
+            tool = (self._cfg.get("tools") or {}).get(TOOL_REBIRTH) or {}
+            value = tool.get("target_world", REBIRTH_TARGET_WORLD_DEFAULT)
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            return REBIRTH_TARGET_WORLD_DEFAULT
+        return value if value in REBIRTH_TARGET_WORLDS else REBIRTH_TARGET_WORLD_DEFAULT
 
     # ---------- 空档入口
 
@@ -156,7 +169,7 @@ class RebirthToolMixin:
     # ---------- 单轮动作
 
     def _rebirth_round(self, index):
-        """一轮：Upgrades Buy All 两轮 → Contracts 点可买升级项 → 主界面查 World Quest（有就重生）。"""
+        """一轮：Upgrades Buy All 两轮 → Contracts 点可买升级项 → 查一次目标世界（到达就重生）。"""
         reason = self._rebirth_enter(REBIRTH_UPGRADES_POS,
                                      self._recognizer.rebirth_buy_all_ready,
                                      "Upgrades")
@@ -182,14 +195,35 @@ class RebirthToolMixin:
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
             return self._rebirth_fail("Contracts 返回后没能退回主界面")
-        frame = self._grab_checked(0.3)
-        if frame is None:
-            return self._rebirth_fail("截不到主界面画面，无法检测 World Quest")
-        if not self._recognizer.rebirth_world_quest_visible(frame):
+        target_world = self._rebirth_target_world()
+        return self._rebirth_check_target_world(index, target_world)
+
+    def _rebirth_check_target_world(self, index, target_world):
+        """点楼层切换按钮打开弹窗读当前世界一次，当前世界 ≥ 目标世界就重生。"""
+        reason = self._rebirth_tap(FLOOR_BTN_POS)
+        if reason:
+            return reason
+        world, frame = self._poll_frame(
+            self._recognizer.floor_popup_world, REBIRTH_PAGE_TIMEOUT)
+        if world is None:
+            if self._stop_flag.is_set() or self._round_invalid:
+                return "aborted"
+            return self._rebirth_fail("点楼层切换按钮后未能识别楼层弹窗当前世界", frame)
+        reason = self._rebirth_tap(FLOOR_CLOSE_POS)
+        if reason:
+            return reason
+        closed, frame = self._poll_frame(
+            lambda f: self._recognizer.floor_popup_world(f) is None, REBIRTH_PAGE_TIMEOUT)
+        if not closed:
+            if self._stop_flag.is_set() or self._round_invalid:
+                return "aborted"
+            return self._rebirth_fail("楼层弹窗关闭失败，未能回到主界面", frame)
+        if world < target_world:
             self._log("重生 第 %d 轮：Upgrades Buy All 两轮、Contracts 可买项已点，"
-                      "主界面未见 World Quest" % index)
+                      "当前世界 %d（目标世界 %d），未到目标世界" % (index, world, target_world))
             return ""
-        self._log("重生 第 %d 轮：主界面出现 World Quest（已到世界4），执行重生" % index)
+        self._log("重生 第 %d 轮：楼层弹窗当前世界 %d（目标世界 %d，已达到），执行重生"
+                  % (index, world, target_world))
         return self._rebirth_do_prestige()
 
     # ---------- Upgrades Buy All（双连点批量输入 + 兜底两轮只确认点过，轮间固定 1 秒，第 2 轮确认后等 1 秒返回）
