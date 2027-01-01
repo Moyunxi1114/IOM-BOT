@@ -80,7 +80,7 @@ class FarmRecognizer(RecognizerBase):
             return "", []
         big = cv2.resize(crop, (0, 0), fx=scale, fy=scale,
                          interpolation=cv2.INTER_CUBIC)
-        lines = self._rapid_ocr_lines(big)
+        lines = self._rapid_ocr_lines(big, resize=scale)
         text = " ".join(str(it[4] or "").strip() for it in lines if it[4]).strip()
         return text, lines
 
@@ -168,7 +168,7 @@ class FarmRecognizer(RecognizerBase):
         if crop.size == 0:
             return None, "条件区裁剪为空"
         big = cv2.resize(crop, (0, 0), fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
-        lines = self._rapid_ocr_lines(big)
+        lines = self._rapid_ocr_lines(big, resize=3)
         if not lines:
             return None, "条件区 OCR 无文本"
         sx = max(1e-6, (x2 - x1) / float(bx2 - bx1))
@@ -234,7 +234,7 @@ class FarmRecognizer(RecognizerBase):
             big = cv2.resize(gray, (0, 0), fx=scale, fy=scale,
                              interpolation=cv2.INTER_CUBIC)
             raw = str(self._rapid_ocr_rec(
-                cv2.cvtColor(big, cv2.COLOR_GRAY2BGR)) or "")
+                cv2.cvtColor(big, cv2.COLOR_GRAY2BGR), resize=scale) or "")
             raw = raw.replace(" ", "")
             clean = raw.replace(",", "")
             m = _NUM_TOKEN_RE.search(clean)

@@ -28,7 +28,7 @@ class RelicsRecognizer(RecognizerBase):
             return "", None
         scale = RELICS_READ_OCR_SCALE
         big = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-        lines = self._rapid_ocr_lines(big)
+        lines = self._rapid_ocr_lines(big, resize=scale)
         text = " ".join(str(part[-1]) for part in lines)
         match = _AVG_RE.search(text)
         if not match:

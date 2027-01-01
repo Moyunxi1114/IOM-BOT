@@ -54,7 +54,7 @@ class CardRecognizer(RecognizerBase):
             return []
         big = cv2.resize(roi, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
         lines = []
-        for x0, y0, x1, y1, text in self._rapid_ocr_lines(big):
+        for x0, y0, x1, y1, text in self._rapid_ocr_lines(big, resize=2):
             lines.append((x0 / 2.0 + ox, y0 / 2.0 + oy,
                           x1 / 2.0 + ox, y1 / 2.0 + oy, text))
         return lines
@@ -145,7 +145,7 @@ class CardRecognizer(RecognizerBase):
         for vi, img in enumerate(variants):
             big = cv2.resize(img, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
             pad = 24 * 3 if vi else 0
-            for x0, y0, x1, y1, text in self._rapid_ocr_lines(big):
+            for x0, y0, x1, y1, text in self._rapid_ocr_lines(big, resize=3):
                 if x0 > big.shape[1] * 0.68:
                     continue          # 整行在最右侧：图标/齿轮，不是提示文字
                 rows.append((float(y0 - pad), float(y1 - pad), text, vi))
@@ -698,7 +698,7 @@ class CardRecognizer(RecognizerBase):
         for scale in scales:
             big = cv2.resize(patch, None, fx=scale, fy=scale,
                              interpolation=cv2.INTER_CUBIC)
-            lines = self._rapid_ocr_lines(big)
+            lines = self._rapid_ocr_lines(big, resize=scale)
             parts = [str(l[4]).strip() for l in lines if str(l[4]).strip()]
             text = (" " if join_lines else " | ").join(parts)
             if text:

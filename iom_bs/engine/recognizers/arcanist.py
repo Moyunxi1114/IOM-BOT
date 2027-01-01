@@ -66,7 +66,7 @@ class ArcanistRecognizer(RecognizerBase):
             for scale in ESSENCE_OCR_SCALES:
                 big = cv2.resize(gray, None, fx=scale, fy=scale,
                                  interpolation=cv2.INTER_CUBIC)
-                raw = self._rapid_ocr_rec(big)
+                raw = self._rapid_ocr_rec(big, resize=scale)
                 if raw and not raw_last:
                     raw_last = raw
                 value = self._parse_essence_count(raw)
@@ -152,7 +152,7 @@ class ArcanistRecognizer(RecognizerBase):
         for scale in ESSENCE_BATTLE_SCALES:
             big = cv2.resize(gray, None, fx=scale, fy=scale,
                              interpolation=cv2.INTER_CUBIC)
-            raw = self._rapid_ocr_rec(big)
+            raw = self._rapid_ocr_rec(big, resize=scale)
             if raw:
                 last = raw
             if "respawn" in raw.lower():

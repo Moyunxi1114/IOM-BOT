@@ -266,3 +266,184 @@ def identify_font(mask, text=None, scale=DEFAULT_SCALE, charset=None):
         rows.append((font, float(score)))
     rows.sort(key=lambda item: -item[1])
     return rows
+
+
+# ---------------------------------------------------------------------------
+# 现有 RapidOCR 的统一「OCR 主用 + 字模校验 / 兜底」适配
+# ---------------------------------------------------------------------------
+OCR_FONT_CANDIDATES = ("FontSize12", "FontSize10")
+OCR_VERIFY_MIN = 0.78          # OCR 文本与字形拟合达到此分即视为校验通过
+OCR_FONT_FILL_MIN = 0.88       # OCR 为空时字模直接补读的最低分
+OCR_FONT_FIX_MIN = 0.82        # 字模改字的最低分
+OCR_FONT_FIX_MARGIN = 0.08     # 字模分还须比 OCR 文本拟合分高出这么多，宁可不改
+_OCR_PUNCT = set(" .,:;!?'\"()[]{}+-/\\%×=<>")
+
+
+def _alnum_only(text):
+    return "".join(ch for ch in str(text or "") if ch.isalnum())
+
+
+def _non_alnum_set(text):
+    return {ch for ch in str(text or "") if not ch.isalnum() and not ch.isspace()}
+
+
+def _same_words(a, b):
+    """忽略空白和标点后字母数字一致（用于确认 OCR 与字模读法相同，不被字距/标点差异误判）。"""
+    aa, bb = _alnum_only(a).lower(), _alnum_only(b).lower()
+    return bool(aa) and aa == bb
+
+
+def _plausible_replacement(ocr_text, font_text):
+    """字模改字候选：必须有字母数字，只改字母数字（不添新标点/符号），长度不能乱变。"""
+    if not font_text:
+        return False
+    if any(not (ch.isalnum() or ch in _OCR_PUNCT) for ch in font_text):
+        return False
+    if _non_alnum_set(font_text) - _non_alnum_set(ocr_text):
+        return False
+    ca, co = _alnum_only(font_text), _alnum_only(ocr_text)
+    if not ca or ca.lower() == co.lower():
+        return False
+    if abs(len(ca) - len(co)) > 1:
+        return False
+    if len(ca) != len(co) and min(len(ca), len(co)) < 8:
+        return False
+    return True
+
+
+def _plausible_new_text(font_text):
+    """OCR 为空时的字模补读候选：必须是正常文字，不能是下划线/横线等噪声。"""
+    if not font_text or not _alnum_only(font_text):
+        return False
+    return all(ch.isalnum() or ch in _OCR_PUNCT for ch in font_text)
+
+
+class OcrCheck(NamedTuple):
+    text: str          # 最终采用的文本
+    action: str        # ocr_ok / font_fix / font_fill / unverified
+    ocr_score: float   # OCR 原文与字形的最高拟合分
+    font: str          # 字模识别字体
+    font_text: str     # 字模识别候选文本
+    font_score: float  # 字模识别得分
+
+
+def _valid_line_mask(mask):
+    if mask is None or mask.size == 0:
+        return False
+    ink = int(mask.sum())
+    if ink < 8:
+        return False
+    ratio = float(ink) / float(mask.size)
+    return 0.01 <= ratio <= 0.70
+
+
+def _trim_mask(mask):
+    ys, xs = np.where(mask)
+    if xs.size == 0:
+        return None
+    return mask[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+
+
+def line_masks(crop, resize=1):
+    """从单行 OCR 裁剪生成候选二值掩码：白字 / 亮字（灰图）/ 与背景中位色差 Otsu。
+
+    crop 已按 resize 倍放大；不做降采样，直接在该分辨率二值化，字模倍数 k=2*resize。
+    """
+    if crop is None:
+        return []
+    arr = np.asarray(crop)
+    if arr.size == 0 or arr.ndim not in (2, 3):
+        return []
+    out = []
+    if arr.ndim == 3:
+        white = _trim_mask(arr.min(axis=2) > 140)
+        if _valid_line_mask(white):
+            out.append(white)
+        a = arr.astype(np.int16)
+        bg = np.median(arr.reshape(-1, arr.shape[2]), axis=0).astype(np.int16)
+        diff = np.max(np.abs(a - bg), axis=2)
+    else:
+        gray = arr.astype(np.int16)
+        bright = _trim_mask(gray > 160)
+        if _valid_line_mask(bright):
+            out.append(bright)
+        diff = np.abs(gray - int(np.median(gray)))
+    d = np.clip(diff, 0, 255).astype(np.uint8)
+    if d.size and int(d.max()) >= 30:
+        _, binary = cv2.threshold(d, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        diff_mask = _trim_mask(binary > 0)
+        if _valid_line_mask(diff_mask) and not any(
+                m.shape == diff_mask.shape and np.array_equal(m, diff_mask) for m in out):
+            out.append(diff_mask)
+    return out
+
+
+def check_ocr_text(crop, text, resize=1, charset=None):
+    """OCR 主用 + 字模校验/兜底：返回 OcrCheck。
+
+    OCR 文本先与字形拟合（match_text），达到 OCR_VERIFY_MIN 直接采用 OCR；
+    否则只在字模识别足够高且明显优于 OCR 拟合时改字（font_fix），
+    OCR 为空时字模高分直接补读（font_fill），其余保持 OCR 原文（unverified）。
+    """
+    text = str(text or "").strip()
+    masks = line_masks(crop, resize)
+    if not masks:
+        return OcrCheck(text, "unverified", 0.0, "", "", 0.0)
+    k = max(1, int(round(DEFAULT_SCALE * float(resize or 1))))
+    best_ocr = 0.0
+    if text:
+        for mask in masks:
+            for font in OCR_FONT_CANDIDATES:
+                score = match_text(mask, text, font=font, scale=k)
+                if score > best_ocr:
+                    best_ocr = float(score)
+                if score >= OCR_VERIFY_MIN:
+                    return OcrCheck(text, "ocr_ok", float(score), font, text, float(score))
+    best_read = None
+    reads = []
+    # 多色行里单个颜色掩码可能漏字（如白字掩码漏掉黄字）；只要有一路字模读法与 OCR
+    # 字母数字一致，就确认 OCR 原文，不做改字。字距/标点多空格不算差异。
+    for mask in masks:
+        for font in OCR_FONT_CANDIDATES:
+            read = recognize(mask, font=font, scale=k, charset=charset)
+            reads.append((mask, read))
+            if best_read is None or read.score > best_read.score:
+                best_read = read
+            if text and _same_words(text, read.text):
+                return OcrCheck(text, "ocr_ok", max(best_ocr, float(read.score)),
+                                read.font, text, float(read.score))
+    if not reads:
+        return OcrCheck(text, "unverified", best_ocr, "", "", 0.0)
+    font_text = best_read.text.strip()
+    if not text:
+        good = []
+        for mask, read in reads:
+            cand = read.text.strip()
+            if not _plausible_new_text(cand):
+                continue
+            fit = match_text(mask, cand, font=read.font, scale=k)
+            if fit >= OCR_FONT_FILL_MIN:
+                good.append((fit, read))
+        if good:
+            fit, best_fill = max(good, key=lambda item: item[0])
+            text_fill = best_fill.text.strip()
+            return OcrCheck(text_fill, "font_fill", 0.0, best_fill.font,
+                            text_fill, float(fit))
+    else:
+        good = []
+        for mask, read in reads:
+            cand = read.text.strip()
+            if not _plausible_replacement(text, cand):
+                continue
+            fit = match_text(mask, cand, font=read.font, scale=k)
+            if (fit >= OCR_FONT_FIX_MIN
+                    and fit >= best_ocr + OCR_FONT_FIX_MARGIN):
+                good.append((fit, read))
+        if good:
+            fit, best_fix = max(good, key=lambda item: item[0])
+            ft = best_fix.text.strip()
+            return OcrCheck(ft, "font_fix", best_ocr, best_fix.font,
+                            ft, float(fit))
+    return OcrCheck(text, "unverified", best_ocr, best_read.font,
+                    font_text, float(best_read.score))
+

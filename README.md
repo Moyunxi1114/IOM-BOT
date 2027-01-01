@@ -13,7 +13,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 
 - BlueStacks 模拟器 + 已安装并登录游戏 *Idle Obelisk Miner*，游戏分辨率基准 **1080×1920**（其他分辨率会按比例自动缩放坐标与模板）。
 - ADB 路径默认 `C:\Program Files\BlueStacks_nxt\HD-Adb.exe`，序列号默认 `127.0.0.1:5555`（都在「设置」页可改）。
-- OCR 模型外置在程序根目录 `models\rapidocr\`（`PP-OCRv6_det_small.onnx`、`PP-OCRv6_rec_small.onnx`、`ppocrv6_dict.txt`），不联网下载。
+- OCR 模型外置在程序根目录 `models\rapidocr\`（`PP-OCRv6_det_small.onnx`、`PP-OCRv6_rec_small.onnx`、`ppocrv6_dict.txt`），不联网下载。所有 RapidOCR 文本输出都会用解包导出的官方游戏字模（`templates\GameFonts\`）做一次校验：OCR 可信时保持原文，确认误读才纠正，OCR 漏读且字模高置信补读时补上；纠错/补读会留现场截图和日志。
 - 模板在根目录 `templates\`；脚本配置页右下角「模板检查」显示模板就绪数量（`AutoFarm`、`Store`、`Lootbug`、`Codes` 走固定坐标/识别器，与 Card 等一起按无需入口模板统计，当前 11/11）。
 
 **运行与打包**

@@ -131,7 +131,7 @@ class DroneRecognizer(RecognizerBase):
                               (5, cv2.INTER_NEAREST)):
             big = cv2.resize(tight, None, fx=scale, fy=scale,
                              interpolation=interp)
-            text = "".join(line[4] for line in self._rapid_ocr_lines(big))
+            text = "".join(line[4] for line in self._rapid_ocr_lines(big, resize=scale))
             text_digits = "".join(ch for ch in text if ch.isdigit())
             if text_digits and len(text_digits) <= 5:
                 return int(text_digits)
@@ -174,7 +174,7 @@ class DroneRecognizer(RecognizerBase):
             return ""
         try:
             big = cv2.resize(crop, None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC)
-            raw = " ".join(line[4] for line in self._rapid_ocr_lines(big))
+            raw = " ".join(line[4] for line in self._rapid_ocr_lines(big, resize=4))
         except Exception:
             return ""
         text = raw.lower()

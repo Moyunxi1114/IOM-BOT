@@ -97,7 +97,7 @@ class CodesRecognizer(RecognizerBase):
         for scale in (3, 4):
             big = cv2.resize(gray, None, fx=scale, fy=scale,
                              interpolation=cv2.INTER_CUBIC)
-            lines = self._rapid_ocr_lines(big)
+            lines = self._rapid_ocr_lines(big, resize=scale)
             text = " ".join(str(line[4]) for line in lines)
             cleaned = re.sub(r"[^A-Z]", "", text.upper())
             if cleaned:
@@ -131,7 +131,7 @@ class CodesRecognizer(RecognizerBase):
             img = (cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if use_gray else crop)
             big = cv2.resize(img, None, fx=scale, fy=scale,
                              interpolation=cv2.INTER_CUBIC)
-            lines = self._rapid_ocr_lines(big)
+            lines = self._rapid_ocr_lines(big, resize=scale)
             text = " ".join(str(line[4]).strip() for line in lines
                             if str(line[4]).strip())
             if text:

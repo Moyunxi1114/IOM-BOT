@@ -263,7 +263,7 @@ class StargazingRecognizer(RecognizerBase):
             return None, None, ""
         norm = cv2.normalize(crop, None, 0, 255, cv2.NORM_MINMAX)
         big = cv2.resize(norm, (0, 0), fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
-        lines = sorted(self._rapid_ocr_lines(big), key=lambda it: it[1])
+        lines = sorted(self._rapid_ocr_lines(big, resize=3), key=lambda it: it[1])
         texts = [str(it[4] or "").strip() for it in lines if str(it[4] or "").strip()]
         raw = " | ".join(texts)
         vals = []

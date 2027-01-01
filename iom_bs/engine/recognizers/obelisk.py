@@ -32,7 +32,7 @@ class ObeliskRecognizer(RecognizerBase):
         if scale != 1:
             crop = cv2.resize(crop, (0, 0), fx=scale, fy=scale,
                               interpolation=cv2.INTER_CUBIC)
-        return self._rapid_ocr_lines(crop)
+        return self._rapid_ocr_lines(crop, resize=scale)
 
     def obelisk_time_left_zero(self, frame):
         """长按结束后战斗页 Time Left 是否归零（OCR 读出 0:00 才算）。"""
@@ -85,7 +85,7 @@ class ObeliskRecognizer(RecognizerBase):
         if crop.size == 0:
             return None
         big = cv2.resize(crop, (0, 0), fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
-        lines = self._rapid_ocr_lines(big)
+        lines = self._rapid_ocr_lines(big, resize=3)
         text = "".join(str(it[4] or "") for it in lines if it[4])
         m = re.search(r"(\d{1,2}):([0-5]\d)", re.sub(r"\s+", "", text))
         if m is None:

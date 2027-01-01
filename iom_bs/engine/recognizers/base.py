@@ -10,7 +10,7 @@ import time
 import cv2
 import numpy as np
 
-from ... import diag
+from ... import diag, font_ocr
 from ...config import BASE_DIR
 from ...contracts import RecognitionIO, ViewportPort
 
@@ -153,8 +153,52 @@ class RecognizerBase:
             self._io.log("RapidOCR 初始化失败：%s" % exc)
             return None
 
-    def _rapid_ocr_lines(self, img):
-        """RapidOCR 识别一张图，返回 [(x0, y0, x1, y1, text)]。"""
+    def _font_check_ocr_text(self, img, text, resize=1, box=None):
+        """字模校验/兜底单行 OCR 文本；异常只记一次日志，绝不打断 OCR 主流程。"""
+        try:
+            check = font_ocr.check_ocr_text(img, text, resize=resize)
+        except Exception as exc:
+            if not getattr(self, "_font_ocr_check_warned", False):
+                self._font_ocr_check_warned = True
+                io = getattr(self, "_io", None)
+                if io is not None:
+                    io.log("字模 OCR 校验不可用：%s" % exc)
+            return text
+        if check.action not in ("font_fix", "font_fill"):
+            return text
+        shot = None
+        try:
+            detail = {"action": check.action, "ocr": text,
+                      "font_text": check.font_text, "font": check.font,
+                      "ocr_score": round(check.ocr_score, 3),
+                      "font_score": round(check.font_score, 3)}
+            marks = None
+            if box is not None:
+                marks = [{"rect": [round(box[0]), round(box[1]),
+                                   round(box[2] - box[0]), round(box[3] - box[1])],
+                          "label": "ocr"}]
+            name = "OCR font fallback" if check.action == "font_fill" else "OCR font fix"
+            shot = self.save_shot(img, name, force=True, detail=detail, marks=marks)
+        except Exception:
+            pass
+        io = getattr(self, "_io", None)
+        if io is not None:
+            suffix = diag.shot_suffix(shot)
+            if check.action == "font_fill":
+                io.log("OCR 未读出，字模兜底（%s %s）：%s%s"
+                       % (check.font, ("%.2f" % check.font_score), check.font_text, suffix))
+            else:
+                io.log("OCR 校验不符，字模改字（%s %.2f > OCR %.2f）：%s → %s%s"
+                       % (check.font, check.font_score, check.ocr_score,
+                          text, check.font_text, suffix))
+        return check.text
+
+    def _rapid_ocr_lines(self, img, resize=1):
+        """RapidOCR 识别一张图，返回 [(x0, y0, x1, y1, text)]。
+
+        resize 为 img 相对 1080×1920 原生帧的放大倍数，用于按同一倍数对齐官方字模做校验/兜底；
+        本方法不会在 RapidOCR 完全没检出文字框时整图猜字。
+        """
         if img is None or getattr(img, "size", 0) == 0:
             return []
         engine = self._rapid_ocr_engine()
@@ -221,10 +265,25 @@ class RecognizerBase:
         for x0, y0, x1, y1, parts in sorted(groups, key=lambda g: g[1]):
             parts.sort(key=lambda p: p[0])
             lines.append((x0, y0, x1, y1, " ".join(p[1] for p in parts)))
+        if lines:
+            h, w = img.shape[:2]
+            pad = max(2, int(round(resize)))
+            checked = []
+            for x0, y0, x1, y1, text in lines:
+                cx0 = max(0, int(np.floor(x0)) - pad)
+                cy0 = max(0, int(np.floor(y0)) - pad)
+                cx1 = min(w, int(np.ceil(x1)) + pad + 1)
+                cy1 = min(h, int(np.ceil(y1)) + pad + 1)
+                crop = img[cy0:cy1, cx0:cx1]
+                new_text = self._font_check_ocr_text(
+                    crop, text, resize=resize,
+                    box=(x0, y0, x1, y1)) if crop.size else text
+                checked.append((x0, y0, x1, y1, new_text))
+            lines = checked
         return lines
 
-    def _rapid_ocr_rec(self, img):
-        """RapidOCR 单行识别（关闭检测），用于 Satchel 数字条。"""
+    def _rapid_ocr_rec(self, img, resize=1):
+        """RapidOCR 单行识别（关闭检测），用于 Satchel 数字条；同样做字模校验/兜底。"""
         if img is None or getattr(img, "size", 0) == 0:
             return ""
         engine = self._rapid_ocr_engine()
@@ -238,7 +297,8 @@ class RecognizerBase:
                 self._essence_ocr_warned = True
             return ""
         txts = getattr(res, "txts", None) or []
-        return " ".join(str(t).strip() for t in txts if str(t).strip())
+        text = " ".join(str(t).strip() for t in txts if str(t).strip())
+        return self._font_check_ocr_text(img, text, resize=resize)
 
     def _card_shot_files(self):
         """遍历 card-shots 日期目录，产出 (日期目录, 文件名, 完整路径)。"""
