@@ -13,7 +13,7 @@ from ... import diag
 from ...card_text import repair_card_drone_text, normalize_card_text, parse_card_text, card_structure_check
 from ...card_combine import (
     classify_combine_overlay, detect_action_label, extract_card_tier,
-    match_category_name, parse_card_progress, parse_combine_request,
+    match_category_name, parse_card_progress,
 )
 from ...vision import (
     CARD_COMBINE_ACTION_BOX, CARD_COMBINE_ACTION_MIN, CARD_COMBINE_ACTION_TOL,
@@ -504,21 +504,17 @@ class CardRecognizer(RecognizerBase):
             return None
 
     def _log_card_result(self, text, raws, rejects, shot_frame, top=None):
-        """记录一次提示框识别结果、保存截图；若是有效 10/10 返回合成请求。"""
-        request = None
+        """记录一次提示框识别结果、保存截图；返回图鉴拾取同步事件（无则 None）。"""
+        event = None
         if text:
             self.save_shot(shot_frame, text)
             self._io.log("[card] %s" % text)
             try:
-                request = parse_combine_request(text)
-            except Exception as exc:
-                self._io.log("卡牌 10/10 解析失败：%s" % exc)
-                request = None
-            try:
                 from ...card_compendium import record_pickup_text
-                record_pickup_text(text)
+                event = record_pickup_text(text)
             except Exception as exc:
                 self._io.log("卡牌图鉴同步拾取记录失败：%s" % exc)
+                event = None
         else:
             raw_show = " ｜ ".join(dict.fromkeys(r for r in raws if r)) or "（无文字）"
             shot = self.save_shot(
@@ -529,7 +525,7 @@ class CardRecognizer(RecognizerBase):
             self._io.log("[card] （文字未识别）原始识别：%s%s%s"
                       % (raw_show[:200], reason,
                          diag.shot_suffix(shot) if shot else " ｜ 截图：（未保存）"))
-        return request
+        return event
 
     def _log_card_fallback_vanished(self, top, shot_frame, raws):
         """兜底重读期间提示框已消失：只留一张说明截图，不点击、不记异常。"""
@@ -593,7 +589,7 @@ class CardRecognizer(RecognizerBase):
         点击后下一轮若仍识别到同一提示框（慢速时点击被吞），只补点不重复记日志/计数，
         最多补点 CARD_CLICK_RETRIES 次。
 
-        on_10of10 传入时，只收集本次清理中写日志的有效 10/10 合成请求；不传时行为与以前一致。
+        on_10of10 传入时，只收集本次清理中写日志的有效 10/10 拾取事件（found/got 且进度 10）。
         """
         cleared = 0
         empty_confirm = 0
@@ -651,12 +647,14 @@ class CardRecognizer(RecognizerBase):
                     self._log_card_fallback_vanished(top, shot_frame, raws)
                 continue          # 提示框自己消失了（被别的逻辑点掉/淡出），不点不记
 
-            request = self._log_card_result(text, raws, rejects, shot_frame, top)
-            if request is not None and on_10of10 is not None:
+            event = self._log_card_result(text, raws, rejects, shot_frame, top)
+            if (event is not None and on_10of10 is not None
+                    and event.get("event") in ("found", "got")
+                    and event.get("progress") == 10):
                 try:
-                    on_10of10(request)
+                    on_10of10(event)
                 except Exception as exc:
-                    self._io.log("卡牌 10/10 请求登记失败：%s" % exc)
+                    self._io.log("卡牌 10/10 触发回调失败：%s" % exc)
             last_popup = {
                 "block_text": normalize_card_text(str(top[4] or "")),
                 "text": text or "",
@@ -677,7 +675,7 @@ class CardRecognizer(RecognizerBase):
             self._io.log("卡牌提示框已清空（共消除 %d 个）" % cleared)
         return cleared
 
-    # ---------- Cards 网格／详情／合成页识别（自动合成用）
+    # ---------- Cards 网格／详情／合成页识别（卡牌图鉴核对用）
 
     def _card_crop_xyxy(self, frame, box):
         """按 1080×1920 基准的 x1,y1,x2,y2 裁块；空返回 None。"""

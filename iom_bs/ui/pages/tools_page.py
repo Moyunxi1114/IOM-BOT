@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""工具页：小工具卡片（启用开关 + 目标世界 / 达标分母设置），修改即时保存并同步引擎。"""
+"""工具页：小工具卡片（启停开关 + 目标世界 / 达标分母设置；卡牌图鉴为事件触发 + 手动核对）。"""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from ... import card_compendium as cc
 from ...config import (
     CARD_COMPENDIUM_PATH, REBIRTH_TARGET_WORLD_DEFAULT, REBIRTH_TARGET_WORLDS,
-    RELICS_AVG_DEFAULT, RELICS_AVG_MAX, RELICS_AVG_MIN, TOOL_CARD_COMPENDIUM,
+    RELICS_AVG_DEFAULT, RELICS_AVG_MAX, RELICS_AVG_MIN,
     TOOL_REBIRTH, TOOL_RELICS,
 )
 from ..card_compendium_dialog import CardCompendiumToolCard
@@ -198,7 +198,6 @@ class ToolsPage(QWidget):
         self._relic_card.target_changed.connect(self._on_relic_target)
         self._rebirth_card.enabled_changed.connect(self._on_rebirth_enabled)
         self._rebirth_card.target_changed.connect(self._on_rebirth_target)
-        self._compendium_card.enabled_changed.connect(self._on_compendium_enabled)
         self._compendium_card.check_requested.connect(self.compendium_check_requested.emit)
         self._compendium_card.stop_requested.connect(self.compendium_stop_requested.emit)
         self._compendium_card.view_requested.connect(self.compendium_view_requested.emit)
@@ -221,7 +220,7 @@ class ToolsPage(QWidget):
         title.setObjectName("PageTitle")
         content.addWidget(title)
         subtitle = QLabel("脚本类工具在挂机执行间隔的空档里自动运行（挂机暂停时一并暂停）；"
-                          "卡牌图鉴按首次启动 / 每晚 3:00 / 手动核对", content_widget)
+                          "卡牌图鉴按首次启动全量 / Card 识别 10/10 / 手动核对", content_widget)
         subtitle.setObjectName("PageSub")
         content.addWidget(subtitle)
 
@@ -246,8 +245,6 @@ class ToolsPage(QWidget):
         self._rebirth_card.set_enabled(bool(self.cfg.tools.rebirth.get("enabled", False)))
         self._rebirth_card.set_target(int(self.cfg.tools.rebirth.get(
             "target_world", REBIRTH_TARGET_WORLD_DEFAULT)))
-        self._compendium_card.set_enabled(
-            bool(self.cfg.tools.card_compendium.get("enabled", True)))
 
     def _on_relic_enabled(self, checked: bool):
         self.cfg.tools.relics_refresh["enabled"] = bool(checked)
@@ -263,10 +260,6 @@ class ToolsPage(QWidget):
 
     def _on_rebirth_target(self, value: int):
         self.cfg.tools.rebirth["target_world"] = int(value)
-        self.config_changed.emit()
-
-    def _on_compendium_enabled(self, checked: bool):
-        self.cfg.tools.card_compendium["enabled"] = bool(checked)
         self.config_changed.emit()
 
     def refresh_compendium_data(self, force=False):
@@ -297,8 +290,6 @@ class ToolsPage(QWidget):
             self._relic_card.set_enabled(bool(enabled))
         elif tool_id == TOOL_REBIRTH:
             self._rebirth_card.set_enabled(bool(enabled))
-        elif tool_id == TOOL_CARD_COMPENDIUM:
-            self._compendium_card.set_enabled(bool(enabled))
 
     def on_shown(self):
         self.refresh_from_config()

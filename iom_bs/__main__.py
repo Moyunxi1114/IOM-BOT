@@ -182,7 +182,6 @@ class _MainApp:
         self._bridge = _EngineBridge()
         self._compendium_dialog = None
         self._compendium_first_attempted = False
-        self._compendium_schedule_date = ""
 
         # 暂停监控：只有界面手动暂停（"user"）参与提醒/自动继续；--ctl 暂停（"ctl"，AI 操作用）不参与
         self._pause_source = ""
@@ -244,7 +243,7 @@ class _MainApp:
         self._poll_timer.timeout.connect(self._poll_engine)
         self._poll_timer.start()
 
-        # 卡牌图鉴自动调度：首次启动全量 / 每晚 3:00 增量（24h 内核对过自动跳过）
+        # 卡牌图鉴自动调度：仅首次启动（未初始化/文件损坏/卡表变化）全量核对一次
         self._compendium_schedule_timer = QTimer()
         self._compendium_schedule_timer.setInterval(5000)
         self._compendium_schedule_timer.timeout.connect(self._compendium_schedule_tick)
@@ -437,8 +436,7 @@ class _MainApp:
     def ctl_tool_set(self, tool_id: str, values: dict) -> dict:
         old = copy.deepcopy(self.cfg)
         target = {TOOL_RELICS: self.cfg.tools.relics_refresh,
-                  TOOL_REBIRTH: self.cfg.tools.rebirth,
-                  TOOL_CARD_COMPENDIUM: self.cfg.tools.card_compendium}.get(tool_id)
+                  TOOL_REBIRTH: self.cfg.tools.rebirth}.get(tool_id)
         if target is not None:
             target.update(values)
         summary = "tools set %s %s" % (
@@ -594,12 +592,10 @@ class _MainApp:
             self.bus.publish("卡牌图鉴：%s" % exc.message)
 
     def _compendium_schedule_tick(self):
-        """首次启动全量 / 每晚 3:00 增量；24h 内核对过跳过，暂停时跳过。"""
+        """首次启动（未初始化/文件损坏/卡表变化）自动全量一次；之后不再定时轮询。"""
         if self.quitting:
             return
         try:
-            if not bool(self.cfg.tools.card_compendium.get("enabled", True)):
-                return
             engine = self.engine
             if engine is not None and not engine.is_alive():
                 self._poll_engine()
@@ -607,41 +603,23 @@ class _MainApp:
             if engine is not None and engine.compendium_busy():
                 return
             data, err = cc.load_compendium()
-            if err:
-                due = "full"
-            else:
-                due = cc.check_due_mode(data)
+            due = "full" if err else cc.initial_check_mode(data)
             if not due:
-                return
-            now = cc.now_local()
-            today = now.strftime("%Y-%m-%d")
-            first = (due == "full" and (
-                err or data is None or not data.get("initialized")
-                or data.get("catalog_signature") != cc.catalog_signature()))
-            if first:
-                if self._compendium_first_attempted:
-                    return
-                if engine is not None and engine.is_alive() and engine.paused:
-                    return
                 self._compendium_first_attempted = True
-                trigger = "first"
-            else:
-                if self._compendium_schedule_date == today:
-                    return
-                if engine is not None and engine.is_alive() and engine.paused:
-                    return
-                if self._stopping:
-                    return
-                self._compendium_schedule_date = today
-                trigger = "nightly"
+                self._compendium_schedule_timer.stop()
+                return
+            if self._compendium_first_attempted:
+                return
+            if engine is not None and engine.is_alive() and engine.paused:
+                return
+            self._compendium_first_attempted = True
             try:
-                self._start_compendium_request(mode=due, trigger=trigger)
+                self._start_compendium_request(mode="full", trigger="first")
             except ControlError as exc:
                 self.bus.publish("卡牌图鉴：自动核对未启动（%s）" % exc.message)
                 return
-            self.bus.publish("卡牌图鉴：已排队自动%s核对（%s）" % (
-                "全量" if due == "full" else "增量",
-                "首次启动" if trigger == "first" else "每晚 3:00"))
+            self.bus.publish("卡牌图鉴：已排队首次全量实机核对（首次启动）")
+            self._compendium_schedule_timer.stop()
         except Exception as exc:
             self.bus.publish("卡牌图鉴：自动调度异常（%s）" % exc)
 

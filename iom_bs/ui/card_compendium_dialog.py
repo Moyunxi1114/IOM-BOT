@@ -17,7 +17,7 @@ from .. import card_compendium as cc
 from ..card_combine import category_layout
 from ..config import CARD_COMPENDIUM_PATH, TOOL_CARD_COMPENDIUM
 from .theme import THEME
-from .widgets import Card, ToggleSwitch
+from .widgets import Card
 from .widgets.param_dialog import _dialog_qss
 
 TIER_STYLE = {
@@ -76,7 +76,7 @@ def _fmt_duration(seconds):
 
 def format_last_line(data):
     if not data:
-        return "尚未实机核对　·　首次全量约 8~10 分钟　·　每晚 3:00 自动核对"
+        return "尚未实机核对　·　首次全量约 15 分钟　·　Card 识别 10/10 时自动核对"
     parts = []
     info = data.get("last_live_check")
     if info:
@@ -101,7 +101,7 @@ def format_last_line(data):
         parts.append("最近脚本同步 %s %s%s" % (
             _fmt_time(sync.get("at"), with_date=False),
             sync.get("name") or "", (" " + val) if val else ""))
-    parts.append("每晚 3:00 自动核对")
+    parts.append("Card 识别 10/10 时自动核对")
     return "　·　".join(parts)
 
 
@@ -130,14 +130,12 @@ class ThinProgress(QWidget):
 class CardCompendiumToolCard(Card):
     """工具页第三张卡：卡牌图鉴（摘要 + 立即实机核对 / 停止核对 / 查看图鉴）。"""
 
-    enabled_changed = Signal(bool)
     check_requested = Signal()
     stop_requested = Signal()
     view_requested = Signal()
 
-    def __init__(self, enabled: bool = True, parent=None):
+    def __init__(self, parent=None):
         super().__init__("卡牌图鉴", parent, icon="\uE72C", shadow=True)
-        self._enabled = bool(enabled)
         self._running = False
         self._ratio = 0.0
         self._data = None
@@ -146,21 +144,18 @@ class CardCompendiumToolCard(Card):
         self._chip = QLabel("待首次核对", self)
         self._chip.setStyleSheet(_pill_style("#F0EDF1", "#8B8592", "2px 9px"))
         self.add_title_widget(self._chip)
-        self._switch = ToggleSwitch(enabled, self)
-        self._switch.toggled.connect(self._on_toggle)
-        self.add_title_widget(self._switch)
 
         self._desc = QLabel(
-            "只读图鉴 data\\card_compendium.json（给 AI 参考）：Card 脚本每次拾取卡牌同步更新进度；"
-            "每晚 3:00 自动实机核对（24 小时内核对过则跳过）。", self)
+            "卡牌图鉴 data\\card_compendium.json（给 AI 参考）：Card 脚本拾取卡牌同步进度；"
+            "首次启动全量核对，之后每次 Card 识别到 10/10 卡牌自动触发核对。", self)
         self._desc.setObjectName("Faint")
         self._desc.setWordWrap(True)
         self._desc.setStyleSheet("color:%s;" % THEME.text_dim)
         self.add(self._desc)
 
         self._scope = QLabel(
-            "实机核对会暂停挂机、打开 Cards（不开隐藏）逐张点开卡片记进度：跳过满级，"
-            "上次未满级与未拥有逐张复核；与记录不一致时以实机为准更新并留痕。", self)
+            "实机核对会暂停挂机、打开 Cards（不开隐藏）逐张点开卡片：跳过满级，复核未满级与未拥有；"
+            "遇到 10/10 可合成卡（Combine / Ignite）直接合成并更新记录，其余不一致以实机为准留痕。", self)
         self._scope.setObjectName("Faint")
         self._scope.setWordWrap(True)
         self._scope.setStyleSheet("color:%s;" % THEME.text_dim)
@@ -224,30 +219,9 @@ class CardCompendiumToolCard(Card):
         row.addWidget(self._hint)
         self.add_layout(row)
 
-        self._sync_enabled_visual()
         self.set_data(None, "")
 
-    # ---- 开关 / 数据 / 状态
-
-    def _on_toggle(self, checked: bool):
-        self._enabled = bool(checked)
-        self._sync_enabled_visual()
-        self.enabled_changed.emit(bool(checked))
-
-    def set_enabled(self, enabled: bool):
-        """静默同步开关（不触发 enabled_changed）。"""
-        self._enabled = bool(enabled)
-        self._switch.blockSignals(True)
-        self._switch.setChecked(self._enabled)
-        self._switch.blockSignals(False)
-        self._sync_enabled_visual()
-
-    def _sync_enabled_visual(self):
-        self._desc.setStyleSheet("color:%s;" % (
-            THEME.text_dim if self._enabled else THEME.text_faint))
-        self._scope.setStyleSheet("color:%s;" % (
-            THEME.text_dim if self._enabled else THEME.text_faint))
-        self._switch.setToolTip("自动核对已启用" if self._enabled else "自动核对已关闭")
+    # ---- 数据 / 状态
 
     def set_data(self, data, error=""):
         self._data = data

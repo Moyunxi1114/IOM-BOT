@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""卡牌图鉴实机核对：只读取数，不改卡牌，不点 Combine / Ignite。
+"""卡牌图鉴实机核对：逐张读取详情，遇到 10/10 可合成卡时直接合成并更新记录。
 
 首次全量按分类布局逐槽点击（跳过无可点灰卡流程除外）；之后增量跳过满级，
 复核未满级 / 未拥有 / 待核对；结果以实机为准落盘并留痕。开关与页面收尾在
@@ -13,22 +13,25 @@ from datetime import datetime
 
 from ... import card_compendium as cc
 from ...card_combine import (
-    category_layout, match_detail_title,
+    ACTION_COMBINE, ACTION_IGNITE, category_layout, match_detail_title,
 )
 from ...config import TOOL_CARD_COMPENDIUM
 from ...vision import (
-    CARD_COMBINE_ANCHOR_TOL, CARD_COMBINE_CLOSE_POS, CARD_COMBINE_ENTRY_POS,
-    CARD_COMBINE_GRID_Y, CARD_COMBINE_HEADER_SAFE_Y,
-    CARD_COMBINE_MENU_POS, CARD_COMBINE_ROW_STEP,
-    CARD_COMBINE_ROW_TOP_OFFSET, CARD_COMBINE_SELECTED_MIN,
-    CARD_COMBINE_SLOT_H, CARD_COMBINE_TAB_POS,
+    CARD_COMBINE_ACTION_POS, CARD_COMBINE_ANIM_TIMEOUT,
+    CARD_COMBINE_CLOSE_POS, CARD_COMBINE_ENTRY_POS, CARD_COMBINE_GRID_Y,
+    CARD_COMBINE_HEADER_SAFE_Y, CARD_COMBINE_MAX_SCROLL_TRIES,
+    CARD_COMBINE_MENU_POS,
+    CARD_COMBINE_POLL, CARD_COMBINE_RESULT_TAP_POS,
+    CARD_COMBINE_RESULT_WAIT, CARD_COMBINE_ROW_STEP,
+    CARD_COMBINE_ROW_TOP_OFFSET, CARD_COMBINE_SCROLL_GAIN,
+    CARD_COMBINE_SCROLL_MAX_STEP,
+    CARD_COMBINE_SELECTED_MIN, CARD_COMBINE_SLOT_H,
+    CARD_COMBINE_TAB_POS,
     CARD_HIDE_MAXED_POS, CARD_HIDE_MENU_BTN_POS, CARD_HIDE_UNOWNED_POS,
 )
 
-# 核对时分类标题条（或下一分类锚点）的稳定对齐目标
-_COMP_BAND_Y = 602.0
-_COMP_BAND_TOL = 10.0
 _CHECKBOX_POS = (("unowned", CARD_HIDE_UNOWNED_POS), ("maxed", CARD_HIDE_MAXED_POS))
+_BAND_EDGE_TOL = 4.0  # 槽位中心可点即可，边缘允许几像素贴边
 
 
 class CompendiumAbort(Exception):
@@ -118,6 +121,31 @@ class CompendiumToolMixin:
             if req.get("exit_after"):
                 self._compendium_exit_requested = True
         return True
+
+    def request_compendium_after_card_10of10(self, events, source_name="Card"):
+        """Card 清理识别到 10/10（found/got）后触发一次实机核对；同轮多次识别合并。"""
+        hits = []
+        seen = set()
+        for ev in events or []:
+            if not isinstance(ev, dict):
+                continue
+            if ev.get("event") not in ("found", "got") or ev.get("progress") != 10:
+                continue
+            key = (ev.get("category", ""), ev.get("name", ""), ev.get("tier", ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            hits.append("%s %s %s 10/10" % key)
+        if not hits or self._stop_flag.is_set():
+            return False
+        queued = self.request_compendium_check(mode="auto", trigger="card_10of10")
+        if queued:
+            self._log("%s 识别到 %d 张 10/10 卡牌（%s），已请求卡牌图鉴核对"
+                      % (source_name, len(hits), "、".join(hits)))
+        else:
+            self._log("%s 识别到 10/10 卡牌（%s），卡牌图鉴核对已在排队或进行中，本次不重复请求"
+                      % (source_name, "、".join(hits)))
+        return queued
 
     # ---------- raw 收尾（不受停止/暂停标志影响）
 
@@ -310,14 +338,10 @@ class CompendiumToolMixin:
                       % (orig["unowned"], orig["maxed"]))
         return True, orig
 
-    # ---------- 对齐 / 选择 / 详情
+    # ---------- 定位 / 选择 / 详情
 
     def _compendium_band_fits(self, frame, block, r0, r1):
-        """当前滚动位置已能完整显示 [r0..r1] 行时直接返回 (offset, frame)。
-
-        末尾分类（如 Spells / Orbs）滚动到底后标题条无法对齐到固定锚点，
-        但对应行已完整落在网格内，无需再拖动。
-        """
+        """当前滚动位置已能完整显示 [r0..r1] 行时直接返回 (offset, frame)。"""
         offset = self._card_scroll_offset(frame)
         if offset is None:
             return None
@@ -325,60 +349,120 @@ class CompendiumToolMixin:
         top0 = header_y + CARD_COMBINE_ROW_TOP_OFFSET + CARD_COMBINE_ROW_STEP * r0
         bottom1 = (header_y + CARD_COMBINE_ROW_TOP_OFFSET
                    + CARD_COMBINE_ROW_STEP * r1 + CARD_COMBINE_SLOT_H)
-        if (top0 >= CARD_COMBINE_GRID_Y[0] + 2
-                and bottom1 <= CARD_COMBINE_GRID_Y[1] - 2):
+        if (top0 >= CARD_COMBINE_GRID_Y[0] - _BAND_EDGE_TOL
+                and bottom1 <= CARD_COMBINE_GRID_Y[1] + _BAND_EDGE_TOL):
             return offset, frame
         return None
 
-    def _compendium_align_band(self, layout, block_idx, block, r0, r1):
-        """把某分类的 [r0..r1] 行对齐到网格可视区；返回 (offset, frame) 或 None。"""
-        # 标题条 OCR 偶发漏读时多抓两帧，避免底端分类被误判为「必须对齐到 602」
-        for _ in range(3):
+    @staticmethod
+    def _compendium_band_offsets(block, r0, r1):
+        """[r0..r1] 行完整落在网格安全区内所需的滚动偏移范围 (lo, hi)。"""
+        first_top = CARD_COMBINE_ROW_TOP_OFFSET + CARD_COMBINE_ROW_STEP * r0
+        last_bottom = (CARD_COMBINE_ROW_TOP_OFFSET
+                       + CARD_COMBINE_ROW_STEP * r1 + CARD_COMBINE_SLOT_H)
+        grid_top = CARD_COMBINE_GRID_Y[0] - _BAND_EDGE_TOL
+        grid_bottom = CARD_COMBINE_GRID_Y[1] + _BAND_EDGE_TOL
+        lo = float(block["top"]) + last_bottom - grid_bottom
+        hi = float(block["top"]) + first_top - grid_top
+        return lo, hi
+
+    def _compendium_align_band(self, block, r0, r1):
+        """确保分类的 [r0..r1] 行完整落在网格内；返回 (offset, frame) 或 None。
+
+        定位只看分类标题条 + 固定行高/列距：标题条可定位且目标行已完整可见时
+        直接用当前滚动偏移，不强行对齐到固定线；没完整露出才滚动，滚到可见即停。
+        长分类后几行会把本分类标题条顶到可视区上方，此时用下一分类标题条作锚点，
+        按固定排版反推当前偏移；中间看不到任何标题条时按上一步滚动量估算继续滚。
+        """
+        lo, hi = self._compendium_band_offsets(block, r0, r1)
+        if lo > hi:
+            self._log("卡牌图鉴：分类 %s 第 %d~%d 行高度超出网格"
+                      % (block["name"], r0, r1))
+            return None
+        layout = category_layout()
+        idx = next((i for i, b in enumerate(layout)
+                    if b["name"] == block["name"]), -1)
+        next_block = layout[idx + 1] if 0 <= idx < len(layout) - 1 else None
+        safe_lo, safe_hi = CARD_COMBINE_HEADER_SAFE_Y
+        target_offset = None
+        for anchor in (block, next_block):
+            if anchor is None:
+                continue
+            y_lo = max(float(safe_lo), float(anchor["top"]) - hi)
+            y_hi = min(float(safe_hi), float(anchor["top"]) - lo)
+            if y_lo <= y_hi:
+                target_offset = float(anchor["top"]) - (y_lo + y_hi) / 2.0
+                break
+        if target_offset is None:
+            self._log("卡牌图鉴：分类 %s 第 %d~%d 行找不到可见标题条锚点"
+                      % (block["name"], r0, r1))
+            return None
+        prev_offset = None
+        stuck = 0
+        retry = 0
+        est_offset = None
+        frame = None
+        for _ in range(CARD_COMBINE_MAX_SCROLL_TRIES):
             if self._compendium_cancelled():
                 return None
             frame = self._grab_checked(0.3)
-            if frame is not None:
+            if frame is None:
+                if not self._sleep(0.3):
+                    return None
+                continue
+            offset = self._card_scroll_offset(frame)
+            if offset is not None:
                 fits = self._compendium_band_fits(frame, block, r0, r1)
                 if fits is not None:
                     return fits
+                retry = 0
+                if prev_offset is not None and abs(offset - prev_offset) <= 2.0:
+                    stuck += 1
+                else:
+                    stuck = 0
+                if stuck >= 2:
+                    break
+                prev_offset = offset
+                est_offset = offset
+                diff = target_offset - offset
+            elif est_offset is None:
+                # 一直没看到标题条：先往回滚找一条标题条
+                step = -CARD_COMBINE_SCROLL_MAX_STEP
+                if not self._card_scroll(step):
+                    return None
+                continue
+            else:
+                diff = target_offset - est_offset
+            if abs(diff) < 1.0:
+                retry += 1
+                if retry > 2:
+                    break
+                if not self._sleep(0.25):
+                    return None
+                continue
+            step = self._card_scroll_step_for(diff)
+            if not self._card_scroll(step):
+                return None
+            if est_offset is not None:
+                moved = min(CARD_COMBINE_SCROLL_MAX_STEP, abs(int(step)))
+                est_offset += (moved if step > 0 else -moved) * CARD_COMBINE_SCROLL_GAIN
         if self._compendium_cancelled():
             return None
-        if block["rows"] <= 6 or r0 <= 5:
-            aligned = self._card_align_header(block, _COMP_BAND_Y, _COMP_BAND_TOL)
-        else:
-            if block_idx + 1 >= len(layout):
-                self._log("卡牌图鉴：分类 %s 缺少下一分类锚点" % block["name"])
-                return None
-            anchor = layout[block_idx + 1]
-            stride = anchor["top"] - block["top"]
-            lo = max(CARD_COMBINE_HEADER_SAFE_Y[0],
-                     CARD_COMBINE_GRID_Y[0] + 4 + stride
-                     - CARD_COMBINE_ROW_TOP_OFFSET - CARD_COMBINE_ROW_STEP * r0)
-            hi = min(CARD_COMBINE_HEADER_SAFE_Y[1],
-                     CARD_COMBINE_GRID_Y[1] - 4 - CARD_COMBINE_SLOT_H + stride
-                     - CARD_COMBINE_ROW_TOP_OFFSET - CARD_COMBINE_ROW_STEP * r1)
-            if hi < lo:
-                self._log("卡牌图鉴：分类 %s 第 %d~%d 行找不到可见锚点"
-                          % (block["name"], r0, r1))
-                return None
-            tol = min(CARD_COMBINE_ANCHOR_TOL, max(12.0, (hi - lo) / 2.0 - 4.0))
-            aligned = self._card_align_header(anchor, (lo + hi) / 2.0, tol)
-        if aligned is None:
-            if self._compendium_cancelled():
-                return None
+        for _ in range(3):
             frame = self._grab_checked(0.3)
             if frame is not None:
                 fits = self._compendium_band_fits(frame, block, r0, r1)
                 if fits is not None:
                     return fits
-            shot = self._recognizer.save_shot(
-                frame, "card_compendium_fail", force=True,
-                detail={"reason": "align", "category": block["name"],
-                        "rows": [r0, r1]})
-            self._log("卡牌图鉴：分类 %s 第 %d~%d 行对齐失败 ｜ 截图：%s"
-                      % (block["name"], r0, r1, shot or "（未保存）"))
-            return None
-        return aligned
+            if not self._sleep(0.2):
+                return None
+        shot = self._recognizer.save_shot(
+            frame, "card_compendium_fail", force=True,
+            detail={"reason": "align", "category": block["name"],
+                    "rows": [r0, r1]})
+        self._log("卡牌图鉴：分类 %s 第 %d~%d 行未完整露出 ｜ 截图：%s"
+                  % (block["name"], r0, r1, shot or "（未保存）"))
+        return None
 
     def _compendium_recover_page(self):
         """扫描中页面偏离 Cards：尝试恢复一次。"""
@@ -433,6 +517,125 @@ class CompendiumToolMixin:
         self._log("卡牌图鉴不一致：%s %s %s → %s（以实机为准）｜ 截图：%s"
                   % (card["category"], card["name"], old_text, new_text,
                      shot or "（未保存）"))
+
+    @staticmethod
+    def _compendium_combine_plan(detail):
+        """详情满足一键合成条件时返回 (action, after_tier)，否则 (None, '')。"""
+        if not detail:
+            return None, ""
+        if detail.get("progress") != 10 or not detail.get("action_ready"):
+            return None, ""
+        tier = detail.get("tier") or ""
+        action = detail.get("action")
+        if tier == "Gilded" and action == ACTION_COMBINE:
+            return ACTION_COMBINE, "Polychrome"
+        if tier == "Polychrome" and action == ACTION_IGNITE:
+            return ACTION_IGNITE, "Infernal"
+        return None, ""
+
+    def _compendium_dismiss_result(self):
+        """结果页点一次继续并等回 Cards 网格；仍在结果页允许补点一次。"""
+        rec = self._recognizer
+        now = None
+        for attempt in range(2):
+            self._compendium_raw_tap(CARD_COMBINE_RESULT_TAP_POS)
+            time.sleep(CARD_COMBINE_RESULT_WAIT)
+            now = self._compendium_raw_frame()
+            if now is not None and rec.cards_page_open(now):
+                return True, now
+            if now is not None and rec.card_overlay_state(now) == "result":
+                if attempt == 0:
+                    continue
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                time.sleep(0.3)
+                now = self._compendium_raw_frame()
+                if now is not None and rec.cards_page_open(now):
+                    return True, now
+            if now is not None and rec.card_overlay_state(now) == "result":
+                continue
+            break
+        return False, now
+
+    def _compendium_combine_card(self, card, detail, frame, center_x, top):
+        """满足 10/10 可合成条件时点一次合成并复核成品。
+
+        返回结果 dict（ok / detail / frame / reason）；未触发合成返回 None。
+        点击后使用 raw 截图/点屏，停止或取消也要等动画自然结束并回到网格。
+        """
+        action, after_tier = self._compendium_combine_plan(detail)
+        if not action:
+            return None
+        rec = self._recognizer
+        tier = detail.get("tier") or ""
+        self._log("卡牌图鉴：%s %s 为 %s 10/10 且 %s 可用，执行 %s → %s"
+                  % (card["category"], card["name"], tier, action, action, after_tier))
+        if not self._compendium_raw_tap(CARD_COMBINE_ACTION_POS):
+            return {"ok": False, "detail": detail, "frame": frame,
+                    "reason": "点击 %s 失败" % action}
+        started = time.monotonic()
+        deadline = started + CARD_COMBINE_ANIM_TIMEOUT
+        last = frame
+        reached_grid = False
+        while time.monotonic() < deadline:
+            time.sleep(CARD_COMBINE_POLL)
+            fr = self._compendium_raw_frame()
+            if fr is None:
+                continue
+            last = fr
+            state = rec.card_overlay_state(fr)
+            if state == "result":
+                self._log("卡牌图鉴：%s 合成动画结束，结果页点屏继续" % card["name"])
+                dismissed, fr2 = self._compendium_dismiss_result()
+                if not dismissed:
+                    return {"ok": False, "detail": detail,
+                            "frame": fr2 if fr2 is not None else fr,
+                            "reason": "结果页点屏后未回到 Cards 网格"}
+                last = fr2
+                reached_grid = True
+                break
+            if state == "animation":
+                continue
+            if (time.monotonic() - started >= 0.8
+                    and rec.cards_page_open(fr)):
+                reached_grid = True
+                break
+        if not reached_grid:
+            return {"ok": False, "detail": detail, "frame": last,
+                    "reason": "等待合成动画结束超时（%.1fs）" % CARD_COMBINE_ANIM_TIMEOUT}
+        # 回网格后复核成品：先读当前画面（可能仍停留在成品详情），不符再点原槽位重读
+        time.sleep(0.25)
+        rf = self._compendium_raw_frame()
+        final_frame = rf if rf is not None else last
+        target = cc.target_for(card)
+        if target is None:
+            return {"ok": False, "detail": detail, "frame": final_frame,
+                    "reason": "卡表中找不到目标卡"}
+        final_detail = None
+        for attempt in range(2):
+            if attempt == 0:
+                final_detail = rec.read_card_detail(final_frame)
+            else:
+                self._compendium_raw_tap(
+                    (center_x, int(round(top + CARD_COMBINE_SLOT_H / 2.0))))
+                time.sleep(0.3)
+                rf = self._compendium_raw_frame()
+                final_frame = rf if rf is not None else final_frame
+                final_detail = rec.read_card_detail(final_frame)
+            title_now = (final_detail or {}).get("title") or ""
+            matched, _tier, _score = match_detail_title(
+                title_now, target, expected_tier=after_tier)
+            if matched:
+                return {"ok": True, "detail": final_detail,
+                        "frame": final_frame, "reason": ""}
+            if attempt == 0 and (not title_now or rec.cards_page_open(final_frame)):
+                # 标题没读出或已经回到网格但仍是旧标题：点原槽位重读一次
+                continue
+            break
+        title_now = (final_detail or {}).get("title") or "空"
+        return {"ok": False, "detail": detail, "frame": final_frame,
+                "reason": "成品复核不符（期望 %s，读到「%s」）"
+                          % (after_tier, title_now)}
 
     def _compendium_probe_slot(self, ctx, state, block, slot_index, row, col,
                                top, expected_card, slot_to_card, dirty):
@@ -556,8 +759,36 @@ class CompendiumToolMixin:
         base = ctx["old_vals"].get(key) if ctx["collect"] and ctx["old_vals"] is not None else None
         if base is None and ctx["collect"]:
             base = ctx["old_values_before"].get(key)
+        combine = self._compendium_combine_card(card, detail, frame, center_x, top)
+        if combine is not None and not combine.get("ok"):
+            reason = combine.get("reason") or "合成失败"
+            fail_frame = combine.get("frame")
+            if fail_frame is None:
+                fail_frame = frame
+            shot = rec.save_shot(fail_frame, "card_compendium_fail", force=True,
+                                 detail={"reason": "combine",
+                                         "category": card["category"],
+                                         "name": card["name"],
+                                         "why": reason})
+            self._log("卡牌图鉴：%s %s 合成失败：%s ｜ 截图：%s"
+                      % (card["category"], card["name"], reason,
+                         shot or "（未保存）"))
+            cc.apply_live_detail(card, detail, ts)
+            ctx["checked"] += 1
+            self._compendium_record_change(ctx, card, base, frame)
+            if fail_frame is not None and rec.card_overlay_state(fail_frame):
+                raise CompendiumAbort("合成失败后仍停留在合成页/动画页")
+            return "error", card, dirty
+        combined = combine is not None
+        if combined:
+            detail = combine["detail"]
+            if combine.get("frame") is not None:
+                frame = combine["frame"]
         cc.apply_live_detail(card, detail, ts)
         ctx["checked"] += 1
+        if combined:
+            self._log("卡牌图鉴：%s %s 合成完成，实机复核通过，记录更新为 %s"
+                      % (card["category"], card["name"], cc.card_value_text(card)))
         if card.get("status") == cc.STATUS_UNKNOWN:
             shot = rec.save_shot(frame, "card_compendium_fail", force=True,
                                  detail={"reason": "detail_incomplete",
@@ -657,7 +888,7 @@ class CompendiumToolMixin:
             if not ok:
                 raise CompendiumAbort("无法确认/关闭隐藏开关")
             self._state_update(tool_label="开始逐槽核对")
-            for block_idx, block in enumerate(layout):
+            for block in layout:
                 if self._stop_flag.is_set() or self._compendium_cancel.is_set():
                     raise CompendiumAbort("")
                 cname = block["name"]
@@ -694,7 +925,7 @@ class CompendiumToolMixin:
                             break
                     if not has_work:
                         continue
-                    aligned = self._compendium_align_band(layout, block_idx, block, r0, r1)
+                    aligned = self._compendium_align_band(block, r0, r1)
                     if aligned is None:
                         raise CompendiumAbort("分类 %s 第 %d~%d 行对齐失败" % (cname, r0 + 1, r1 + 1))
                     offset, _frame = aligned
@@ -719,8 +950,8 @@ class CompendiumToolMixin:
                                 raise CompendiumAbort("")
                             top = int(round(header_y + CARD_COMBINE_ROW_TOP_OFFSET
                                             + CARD_COMBINE_ROW_STEP * row))
-                            if (top < CARD_COMBINE_GRID_Y[0] + 2
-                                    or top + CARD_COMBINE_SLOT_H > CARD_COMBINE_GRID_Y[1] - 2):
+                            if (top < CARD_COMBINE_GRID_Y[0] - _BAND_EDGE_TOL
+                                    or top + CARD_COMBINE_SLOT_H > CARD_COMBINE_GRID_Y[1] + _BAND_EDGE_TOL):
                                 raise CompendiumAbort(
                                     "分类 %s 行 %d 槽位越出网格（%d..%d）"
                                     % (cname, row + 1, top, top + CARD_COMBINE_SLOT_H))

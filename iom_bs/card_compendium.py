@@ -15,7 +15,7 @@ import re
 import shutil
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from .card_combine import (
     _all_targets, _load_catalog, extract_card_tier, match_detail_title,
@@ -60,13 +60,6 @@ def parse_iso(text):
         dt = datetime.fromisoformat(str(text))
     except (TypeError, ValueError):
         return None
-    if dt.tzinfo is None:
-        dt = dt.astimezone()
-    return dt
-
-
-def now_local(now=None):
-    dt = now or datetime.now().astimezone()
     if dt.tzinfo is None:
         dt = dt.astimezone()
     return dt
@@ -446,43 +439,6 @@ def record_pickup_text(text, now=None):
     return event
 
 
-def record_combine_result(category, name, after_tier, detail=None, now=None):
-    """自动合成校验通过后调用：按新卡实机详情更新品阶/进度/满级状态。"""
-    ts = now_iso(now)
-    state = _load_for_update()
-    card = find_card(state, category, name)
-    if card is None:
-        return None
-    card["owned"] = True
-    card["tier"] = after_tier or card.get("tier")
-    card["source"] = SOURCE_PICKUP
-    card["last_pickup_at"] = ts
-    card["note"] = ""
-    progress = detail.get("progress") if isinstance(detail, dict) else None
-    action = detail.get("action") if isinstance(detail, dict) else None
-    if progress is None and isinstance(detail, dict):
-        progress = parse_card_progress(detail.get("progress_text") or "")
-    if after_tier == "Infernal":
-        card["tier"] = "Infernal"
-        card["status"] = STATUS_MAXED
-        card["progress"] = None
-    elif detail is not None and progress is None and action is None:
-        card["status"] = STATUS_MAXED
-        card["progress"] = None
-    elif progress is not None:
-        card["status"] = STATUS_NOT_MAXED
-        card["progress"] = int(progress)
-    else:
-        card["status"] = STATUS_UNKNOWN
-        card["progress"] = None
-    event = {"event": "combine", "category": category, "name": name,
-             "text": "%s → %s" % (card.get("tier") or "", after_tier or "")}
-    _write_pickup_sync(state, event, ts, card)
-    _touch(state, now)
-    save_compendium(state)
-    return event
-
-
 # ---------------------------------------------------------------- 实机核对写入辅助
 
 def apply_live_detail(card, detail, ts, *, note=""):
@@ -582,39 +538,13 @@ def _values_text(values):
 
 # ---------------------------------------------------------------- 调度判定
 
-def last_live_started(state):
-    info = (state or {}).get("last_live_check") or {}
-    return parse_iso(info.get("started_at"))
-
-
-def check_due_mode(state, now=None):
-    """自动调度应执行的模式：'full' / 'incremental' / ''（未到点）。
-
-    首次（无文件/未完成全量/卡表变化）一律全量；之后每天 03:00 后判定一次，
-    距上次实机核对（按 started_at 滚动 24h）不足 24h 跳过；03:00 前不触发夜间核对。
-    """
-    dt = now_local(now)
+def initial_check_mode(state):
+    """首次启动（未初始化 / 文件损坏 / 卡表签名变化）返回 'full'，否则返回 ''。"""
     if state is None or not state.get("initialized"):
         return "full"
     if state.get("catalog_signature") != catalog_signature():
         return "full"
-    if dt.hour < 3:
-        return ""
-    last = last_live_started(state)
-    if last is None:
-        return "incremental"
-    elapsed = dt - last.astimezone(dt.tzinfo)
-    if elapsed >= timedelta(hours=24, minutes=-5):
-        return "incremental"
     return ""
-
-
-def recent_live_check_within(state, now=None, hours=24):
-    last = last_live_started(state)
-    if last is None:
-        return False
-    dt = now_local(now)
-    return (dt - last.astimezone(dt.tzinfo)) < timedelta(hours=hours)
 
 
 def make_check_record(*, mode, trigger, started_at, finished_at, result,

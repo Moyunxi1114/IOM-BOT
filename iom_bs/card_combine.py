@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""卡牌自动合成纯逻辑：10/10 提示解析、卡表映射、标题模糊匹配与品阶流转。
+"""卡牌识别纯逻辑：卡表映射、详情标题模糊匹配、进度与按钮识别。
 
 不依赖引擎、设备或界面，只读随程序打包的 assets/card_catalog.json。
 """
@@ -11,7 +11,6 @@ import os
 import re
 from dataclasses import dataclass
 
-from .card_text import parse_card_text
 from .config import ASSETS_DIR
 
 CATALOG_PATH = os.path.join(ASSETS_DIR, "card_catalog.json")
@@ -38,10 +37,6 @@ _CATEGORY_SUFFIXES = {
     "Orbs": ("Orb", "Orbs"),
 }
 
-_GOT_10_RE = re.compile(r"^Got: (.+?) Infernal Shard! \((\d{1,2})/10\)")
-_FOUND_10_RE = re.compile(
-    r"^You found a (.+?) Polychrome Shard! \((\d{1,2})/10\)")
-_PROGRESS_RE = re.compile(r"(\d{1,2})\s*/\s*10")
 _TIER_RE = re.compile(r"\b(Standard|Gilded|Polychrome|Infernal)\b", re.IGNORECASE)
 # 卡名 OCR 错字母兜底（如 Epit→Epic）：同分类内归一化相似度下限与领先第二名的最小差
 _FUZZY_NAME_MIN = 0.88
@@ -55,21 +50,6 @@ class CardTarget:
     name: str
     dynamic: bool
     index: int
-
-
-@dataclass(frozen=True, slots=True)
-class CombineRequest:
-    """本次清理中识别到的一条 10/10 合成请求。"""
-    target: CardTarget
-    tier: str                 # 当前品阶：Gilded / Polychrome
-    action: str               # Combine / Ignite
-    after_tier: str           # 完成后品阶：Polychrome / Infernal
-    progress: int = 10
-
-    @property
-    def key(self):
-        return "%s|%s|%s|%s" % (
-            self.target.category, self.target.name, self.tier, self.action)
 
 
 _CATALOG = None
@@ -248,38 +228,6 @@ def resolve_card_name(name):
             if hit is not None:
                 return hit
     return None
-
-
-def parse_combine_request(text):
-    """解析一条 [card] 规范提示句；只有有效 10/10 且卡名可映射时返回请求。"""
-    raw = (text or "").strip()
-    if raw.startswith("[card]"):
-        raw = raw[len("[card]"):].strip()
-    parsed = parse_card_text(raw)
-    if not parsed:
-        return None
-    canon, kind = parsed
-    if kind == "got":
-        m = _GOT_10_RE.match(canon)
-        tier, action, after = "Polychrome", ACTION_IGNITE, "Infernal"
-    elif kind == "found":
-        m = _FOUND_10_RE.match(canon)
-        tier, action, after = "Gilded", ACTION_COMBINE, "Polychrome"
-    else:
-        return None
-    if not m:
-        return None
-    try:
-        progress = int(m.group(2))
-    except (TypeError, ValueError):
-        return None
-    if progress != 10:
-        return None
-    target = resolve_card_name(m.group(1))
-    if target is None:
-        return None
-    return CombineRequest(target=target, tier=tier, action=action,
-                          after_tier=after, progress=progress)
 
 
 def parse_card_progress(text):

@@ -75,8 +75,14 @@ class LootbugRecognizer(CardRecognizer, DroneRecognizer):
                 and self._io.template_for_match("LootbugDriftIcon") is not None):
             # 计数读不出多半被左侧卡牌提示框挡住：联动清一次 Card 再重读
             self._io.log("Lootbug 计数读取失败，联动执行一次 Card 清理提示框")
-            cleared = self.clear_card_popups()
+            events = []
+            cleared = self.clear_card_popups(on_10of10=events.append)
             self._io.record_hits("Card", cleared)
+            if events and not self._io.is_stopped():
+                try:
+                    self._io.request_compendium_after_card_10of10(events, "Lootbug 联动 Card")
+                except Exception as exc:
+                    self._io.log("卡牌图鉴触发请求失败：%s" % exc)
             if self._io.is_stopped():
                 return False
             fresh = self._io.grab_checked(0.5)
