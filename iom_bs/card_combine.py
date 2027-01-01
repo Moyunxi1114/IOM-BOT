@@ -43,6 +43,9 @@ _FOUND_10_RE = re.compile(
     r"^You found a (.+?) Polychrome Shard! \((\d{1,2})/10\)")
 _PROGRESS_RE = re.compile(r"(\d{1,2})\s*/\s*10")
 _TIER_RE = re.compile(r"\b(Gilded|Polychrome|Infernal)\b", re.IGNORECASE)
+# 卡名 OCR 错字母兜底（如 Epit→Epic）：同分类内归一化相似度下限与领先第二名的最小差
+_FUZZY_NAME_MIN = 0.88
+_FUZZY_NAME_MARGIN = 0.05
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,6 +126,63 @@ def _find_in_category(category, norm_name):
     return None
 
 
+def _single_edit_close(a, b):
+    """两个归一化卡名是否至多差一次插入/删除/替换（长度差 >1 直接 False）。"""
+    if a == b:
+        return True
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    if la == lb:
+        return sum(1 for x, y in zip(a, b) if x != y) == 1
+    if la > lb:
+        a, b = b, a
+    i = j = 0
+    skipped = False
+    while i < len(a) and j < len(b):
+        if a[i] == b[j]:
+            i += 1
+            j += 1
+        elif skipped:
+            return False
+        else:
+            skipped = True
+            j += 1
+    return True
+
+
+def _fuzzy_in_category(category, norm_name):
+    """同分类内按归一化相似度兜底找卡（OCR 错字母时用）；不唯一或不够像返回 None。
+
+    要求 Tier 数字与卡表一致，最高分 ≥ _FUZZY_NAME_MIN 且领先第二名
+    ≥ _FUZZY_NAME_MARGIN；同分类内有多个候选都只差一次编辑（如 Dino/Rhino
+    这类近形卡）视为歧义返回 None，避免把错字误配到另一张卡。
+    """
+    digits = re.findall(r"\d+", norm_name)
+    best, second, best_t = 0.0, 0.0, None
+    close = []
+    for t in _all_targets():
+        if t.category != category:
+            continue
+        tn = _norm(t.name)
+        if re.findall(r"\d+", tn) != digits:
+            continue
+        if _single_edit_close(norm_name, tn):
+            close.append(t)
+        score = difflib.SequenceMatcher(None, norm_name, tn).ratio()
+        if score > best:
+            second, best, best_t = best, score, t
+        elif score > second:
+            second = score
+    if best_t is None or best < _FUZZY_NAME_MIN:
+        return None
+    if best - second < _FUZZY_NAME_MARGIN:
+        return None
+    if len(close) > 1 or (close and close[0] is not best_t):
+        return None
+    return best_t
+
+
 def _all_targets():
     _load_catalog()
     return _TARGETS
@@ -183,6 +243,8 @@ def resolve_card_name(name):
                 continue
             base = norm[:-(len(ns) + 1)].strip()
             hit = _find_in_category(cname, base)
+            if hit is None:
+                hit = _fuzzy_in_category(cname, base)
             if hit is not None:
                 return hit
     return None
