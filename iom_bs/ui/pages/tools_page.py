@@ -3,15 +3,20 @@
 
 from __future__ import annotations
 
+import os
+
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox, QHBoxLayout, QLabel, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from ... import card_compendium as cc
 from ...config import (
-    REBIRTH_TARGET_WORLD_DEFAULT, REBIRTH_TARGET_WORLDS,
-    RELICS_AVG_DEFAULT, RELICS_AVG_MAX, RELICS_AVG_MIN, TOOL_REBIRTH, TOOL_RELICS,
+    CARD_COMPENDIUM_PATH, REBIRTH_TARGET_WORLD_DEFAULT, REBIRTH_TARGET_WORLDS,
+    RELICS_AVG_DEFAULT, RELICS_AVG_MAX, RELICS_AVG_MIN, TOOL_CARD_COMPENDIUM,
+    TOOL_REBIRTH, TOOL_RELICS,
 )
+from ..card_compendium_dialog import CardCompendiumToolCard
 from ..theme import THEME
 from ..widgets import Card, ToggleSwitch
 
@@ -177,16 +182,27 @@ class ToolsPage(QWidget):
     """工具页：小工具集中在这里，开关/设置改动即发 config_changed 落盘并同步引擎。"""
 
     config_changed = Signal()
+    compendium_check_requested = Signal()
+    compendium_stop_requested = Signal()
+    compendium_view_requested = Signal()
 
     def __init__(self, cfg, parent=None):
         super().__init__(parent)
         self.cfg = cfg
+        self._compendium_mtime = None
+        self._compendium_data = None
+        self._compendium_error = ""
         self._build_ui()
         self.refresh_from_config()
         self._relic_card.enabled_changed.connect(self._on_relic_enabled)
         self._relic_card.target_changed.connect(self._on_relic_target)
         self._rebirth_card.enabled_changed.connect(self._on_rebirth_enabled)
         self._rebirth_card.target_changed.connect(self._on_rebirth_target)
+        self._compendium_card.enabled_changed.connect(self._on_compendium_enabled)
+        self._compendium_card.check_requested.connect(self.compendium_check_requested.emit)
+        self._compendium_card.stop_requested.connect(self.compendium_stop_requested.emit)
+        self._compendium_card.view_requested.connect(self.compendium_view_requested.emit)
+        self.refresh_compendium_data(force=True)
 
     def _build_ui(self):
         outer = QHBoxLayout(self)
@@ -204,8 +220,8 @@ class ToolsPage(QWidget):
         title = QLabel("工具", content_widget)
         title.setObjectName("PageTitle")
         content.addWidget(title)
-        subtitle = QLabel("启用后，在挂机执行间隔的空档里自动运行；挂机暂停时工具一并暂停",
-                          content_widget)
+        subtitle = QLabel("脚本类工具在挂机执行间隔的空档里自动运行（挂机暂停时一并暂停）；"
+                          "卡牌图鉴按首次启动 / 每晚 3:00 / 手动核对", content_widget)
         subtitle.setObjectName("PageSub")
         content.addWidget(subtitle)
 
@@ -213,6 +229,8 @@ class ToolsPage(QWidget):
         content.addWidget(self._relic_card)
         self._rebirth_card = RebirthToolCard(parent=content_widget)
         content.addWidget(self._rebirth_card)
+        self._compendium_card = CardCompendiumToolCard(parent=content_widget)
+        content.addWidget(self._compendium_card)
         content.addStretch(1)
 
         scroll.setWidget(content_widget)
@@ -228,6 +246,8 @@ class ToolsPage(QWidget):
         self._rebirth_card.set_enabled(bool(self.cfg.tools.rebirth.get("enabled", False)))
         self._rebirth_card.set_target(int(self.cfg.tools.rebirth.get(
             "target_world", REBIRTH_TARGET_WORLD_DEFAULT)))
+        self._compendium_card.set_enabled(
+            bool(self.cfg.tools.card_compendium.get("enabled", True)))
 
     def _on_relic_enabled(self, checked: bool):
         self.cfg.tools.relics_refresh["enabled"] = bool(checked)
@@ -245,12 +265,41 @@ class ToolsPage(QWidget):
         self.cfg.tools.rebirth["target_world"] = int(value)
         self.config_changed.emit()
 
+    def _on_compendium_enabled(self, checked: bool):
+        self.cfg.tools.card_compendium["enabled"] = bool(checked)
+        self.config_changed.emit()
+
+    def refresh_compendium_data(self, force=False):
+        """读图鉴数据刷新工具卡（按文件 mtime 缓存，避免每次轮询重复解析）。"""
+        try:
+            mtime = os.stat(CARD_COMPENDIUM_PATH).st_mtime_ns
+        except OSError:
+            mtime = None
+        if not force and mtime == self._compendium_mtime:
+            return
+        self._compendium_mtime = mtime
+        if mtime is None:
+            self._compendium_data, self._compendium_error = None, ""
+        else:
+            data, err = cc.load_compendium()
+            self._compendium_data, self._compendium_error = data, err
+        self._compendium_card.set_data(self._compendium_data, self._compendium_error)
+
+    def update_snapshot(self, snap):
+        """主窗口状态轮询时同步卡牌图鉴运行进度与最新数据。"""
+        running = self._compendium_card.update_running(snap)
+        if not running:
+            self.refresh_compendium_data()
+
     def set_tool_enabled(self, tool_id: str, enabled: bool):
         """控制器收到引擎 on_tool_off 后静默弹回开关（不重复触发保存）。"""
         if tool_id == TOOL_RELICS:
             self._relic_card.set_enabled(bool(enabled))
         elif tool_id == TOOL_REBIRTH:
             self._rebirth_card.set_enabled(bool(enabled))
+        elif tool_id == TOOL_CARD_COMPENDIUM:
+            self._compendium_card.set_enabled(bool(enabled))
 
     def on_shown(self):
         self.refresh_from_config()
+        self.refresh_compendium_data()

@@ -42,7 +42,7 @@ _GOT_10_RE = re.compile(r"^Got: (.+?) Infernal Shard! \((\d{1,2})/10\)")
 _FOUND_10_RE = re.compile(
     r"^You found a (.+?) Polychrome Shard! \((\d{1,2})/10\)")
 _PROGRESS_RE = re.compile(r"(\d{1,2})\s*/\s*10")
-_TIER_RE = re.compile(r"\b(Gilded|Polychrome|Infernal)\b", re.IGNORECASE)
+_TIER_RE = re.compile(r"\b(Standard|Gilded|Polychrome|Infernal)\b", re.IGNORECASE)
 # 卡名 OCR 错字母兜底（如 Epit→Epic）：同分类内归一化相似度下限与领先第二名的最小差
 _FUZZY_NAME_MIN = 0.88
 _FUZZY_NAME_MARGIN = 0.05
@@ -284,14 +284,28 @@ def parse_combine_request(text):
 
 def parse_card_progress(text):
     """从进度 OCR 文本中提取 x/10 的数值；读不出返回 None。"""
-    m = _PROGRESS_RE.search(text or "")
-    if not m:
-        return None
-    try:
-        n = int(m.group(1))
-    except (TypeError, ValueError):
-        return None
-    return n if 0 <= n <= 10 else None
+    s = text or ""
+    # 允许 "4 +/10" 这类数字与 /10 之间的 OCR 噪点
+    for m in re.finditer(r"(\d{1,3})\s*[^\d/]{0,3}/\s*10", s):
+        digits = m.group(1)
+        try:
+            n = int(digits)
+        except ValueError:
+            continue
+        if 0 <= n <= 10:
+            return n
+        # 前导噪声数字（如 19/101 实为 9/10、18/101 实为 8/10）
+        for cut in range(1, len(digits)):
+            tail = digits[cut:]
+            if not tail:
+                continue
+            try:
+                n = int(tail)
+            except ValueError:
+                continue
+            if 0 <= n <= 10:
+                return n
+    return None
 
 
 def detect_action_label(text):
@@ -337,10 +351,16 @@ def match_detail_title(title_text, target, expected_tier=None):
     cleaned = _TIER_RE.sub(" ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     cleaned = re.sub(r"\s+card$", "", cleaned).strip()
+    variants = _title_name_variants(target)
+    if cleaned and not any(re.search(r"\d", v) for v in variants):
+        # 无数字卡名的 OCR 偶尔夹入孤立数字（如 Pinguinus 5 Bar Card）
+        tokens = [t for t in cleaned.split()
+                  if not re.fullmatch(r"\d{1,2}", t)]
+        cleaned = " ".join(tokens)
     if not cleaned:
         return False, tier, 0.0
     best = 0.0
-    for variant in _title_name_variants(target):
+    for variant in variants:
         if cleaned == variant:
             best = 1.0
             break

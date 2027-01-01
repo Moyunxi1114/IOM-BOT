@@ -20,7 +20,7 @@ from .config import (
     PAUSE_MINUTES_MAX, REBIRTH_TARGET_WORLDS, RELICS_AVG_MAX, RELICS_AVG_MIN,
     STARGAZE_THRESHOLD_DECIMALS,
     STARGAZE_THRESHOLD_MAX, STARGAZE_THRESHOLD_MIN, STARGAZE_THRESHOLD_UNITS,
-    TOOL_RELICS, TOOL_REBIRTH, default_config,
+    TOOL_RELICS, TOOL_REBIRTH, TOOL_CARD_COMPENDIUM, default_config,
 )
 from .script_registry import (
     GAP_ONLY_ITEMS, ITEM_NAMES, MAIN_ONLY_ITEMS, PARAM_SCRIPTS,
@@ -103,6 +103,9 @@ TOOL_PARAM_SPECS = {
     TOOL_REBIRTH: {
         "enabled": BoolField(),
         "target_world": IntField(min(REBIRTH_TARGET_WORLDS), max(REBIRTH_TARGET_WORLDS)),
+    },
+    TOOL_CARD_COMPENDIUM: {
+        "enabled": BoolField(),
     },
 }
 

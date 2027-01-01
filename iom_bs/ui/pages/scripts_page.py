@@ -473,9 +473,14 @@ class ScriptsPage(QWidget):
         """controller 每 ~400ms 调一次：state ∈ running/paused/stopping/stopped/error。"""
         # 横幅
         if state == "running":
-            detail = snap.current_name or {
-                "preparing": "准备中", "gap_wait": "空档等待中", "gap_scripts": "空档脚本执行中",
-            }.get(snap.phase, "")
+            if snap.tool_running and snap.tool_name:
+                detail = "卡牌图鉴核对中 %d/%d" % (snap.tool_index, snap.tool_total)
+            else:
+                detail = snap.current_name or {
+                    "preparing": "准备中", "gap_wait": "空档等待中",
+                    "gap_scripts": "空档脚本执行中",
+                    "tool_card_compendium": "卡牌图鉴核对中",
+                }.get(snap.phase, "")
             self._set_banner("running", detail)
         elif state == "paused":
             self._set_banner("paused", snap.current_name or "")
@@ -510,6 +515,8 @@ class ScriptsPage(QWidget):
                 self._v_progress.setText("—")
         elif state in ("running", "paused") and snap.phase == "preparing":
             self._v_progress.setText("准备中")
+        elif state in ("running", "paused") and snap.phase == "tool_card_compendium":
+            self._v_progress.setText("卡牌图鉴 %d/%d" % (snap.tool_index, snap.tool_total))
         else:
             self._v_progress.setText("—")
 

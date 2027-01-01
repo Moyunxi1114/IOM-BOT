@@ -123,7 +123,7 @@ SCRIPT_SPECS = (
 )
 
 # 非脚本归属的共用截图目录排除前缀
-TOOL_SHOT_PREFIXES = ("relics", "rebirth")
+TOOL_SHOT_PREFIXES = ("relics", "rebirth", "card_compendium")
 # 引擎/自愈现场图前缀（不走 Card 提示框右栏）
 SYSTEM_SHOT_PREFIXES = ("engine_", "recovery_")
 

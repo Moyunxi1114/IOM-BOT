@@ -60,6 +60,8 @@ AUTOFARM_STATE_PATH = os.path.join(LOGS_DIR, "autofarm-state.json")
 BEST_FLOOR_DATA_PATH = os.path.join(DATA_DIR, "best_floor_data.json")
 STATUE_COSTS_DATA_PATH = os.path.join(DATA_DIR, "statue_costs.json")
 STARGAZING_DATA_PATH = os.path.join(DATA_DIR, "stargazing_data.json")
+# 卡牌图鉴是运行期数据，放 exe/项目根目录的 data，不随重打包覆盖
+CARD_COMPENDIUM_PATH = os.path.join(BASE_DIR, "data", "card_compendium.json")
 STATUE_CACHE_PATH = os.path.join(LOGS_DIR, "statue-wiki-cache.json")
 STARGAZING_CACHE_PATH = os.path.join(LOGS_DIR, "stargazing-wiki-cache.json")
 STATUE_STAGES = ("normal", "gilded", "platinized")
@@ -132,6 +134,7 @@ RELICS_AVG_MAX = 999999
 TOOL_REBIRTH = "rebirth"
 REBIRTH_TARGET_WORLDS = (2, 3, 4)
 REBIRTH_TARGET_WORLD_DEFAULT = 4
+TOOL_CARD_COMPENDIUM = "card_compendium"
 
 
 def normalize_script_partition(order, gap_order, names=None):
@@ -197,6 +200,7 @@ def default_config() -> dict:
                                "average_denominator": RELICS_AVG_DEFAULT},
             TOOL_REBIRTH: {"enabled": False,
                            "target_world": REBIRTH_TARGET_WORLD_DEFAULT},
+            TOOL_CARD_COMPENDIUM: {"enabled": True},
         },
     }
 
@@ -241,6 +245,7 @@ class ScriptsConfig:
 class ToolsConfig:
     relics_refresh: dict
     rebirth: dict
+    card_compendium: dict
 
 
 @dataclass
@@ -285,6 +290,7 @@ class Config:
             "tools": {
                 "relics_refresh": copy.deepcopy(self.tools.relics_refresh),
                 TOOL_REBIRTH: copy.deepcopy(self.tools.rebirth),
+                TOOL_CARD_COMPENDIUM: copy.deepcopy(self.tools.card_compendium),
             },
         }
 
@@ -505,11 +511,21 @@ def config_from_dict(data, warnings: list | None = None) -> Config:
                          "tools.%s.enabled" % TOOL_REBIRTH),
         "target_world": int(target_world),
     }
+    d_comp = defaults["tools"][TOOL_CARD_COMPENDIUM]
+    comp_raw = tools_raw.get(TOOL_CARD_COMPENDIUM)
+    if not isinstance(comp_raw, dict):
+        if comp_raw is not None:
+            warnings.append("tools.%s 不是对象，已回退默认值" % TOOL_CARD_COMPENDIUM)
+        comp_raw = {}
+    card_compendium = {
+        "enabled": _take(comp_raw, "enabled", d_comp["enabled"], warnings,
+                         "tools.%s.enabled" % TOOL_CARD_COMPENDIUM),
+    }
     tools = ToolsConfig(relics_refresh={
         "enabled": _take(relic_raw, "enabled", d_relic["enabled"], warnings,
                          "tools.relics_refresh.enabled"),
         "average_denominator": int(denominator),
-    }, rebirth=rebirth)
+    }, rebirth=rebirth, card_compendium=card_compendium)
     return Config(
         version=CONFIG_VERSION,
         engine=engine,

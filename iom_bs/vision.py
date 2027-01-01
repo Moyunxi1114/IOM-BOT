@@ -1065,3 +1065,14 @@ CARD_COMBINE_FLOAT_TEMPLATE_Y = (28, 100)    # 卡面内部模板相对卡顶
 CARD_COMBINE_SELECTED_MIN = 0.08             # 选中亮黄框外环占比（实测 0.20~0.33，邻卡 0）
 CARD_COMBINE_SELECTED_RING_INSET = 10
 CARD_COMBINE_FAIL_LABEL = "card_combine_fail"
+
+# Cards 左上 Menu Options 弹窗里的两个隐藏开关（基准 1080×1920，实机标定）
+CARD_HIDE_MENU_BTN_POS = (96, 160)            # 左上角打开 Menu Options
+CARD_HIDE_UNOWNED_POS = (114, 296)            # Hide Unowned Cards 复选框中心
+CARD_HIDE_MAXED_POS = (114, 372)              # Hide Maxed Cards 复选框中心
+CARD_HIDE_PANEL_BOX = (68, 200, 472, 436)     # 弹窗黑底面板区域 xyxy
+CARD_HIDE_PANEL_DARK_MIN = 0.50               # 弹窗打开判定：暗色占比（实测 0.85 / 关闭 0.02）
+CARD_HIDE_CHECK_UNOWNED_BOX = (88, 270, 140, 322)  # 复选框区域 xyxy
+CARD_HIDE_CHECK_MAXED_BOX = (88, 346, 140, 398)
+CARD_HIDE_CHECK_WHITE_MIN = 0.15              # 勾选判定：白勾占比（实测 0.34 / 未勾 0.00）
+CARD_COMPENDIUM_SHOT_PREFIX = "card_compendium"

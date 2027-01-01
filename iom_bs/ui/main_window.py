@@ -335,6 +335,7 @@ class MainWindow(QWidget):
 
         self._pages["log"].update_snapshot(snap)
         self._pages["scripts"].update_snapshot(snap, elapsed_seconds, state)
+        self._pages["tools"].update_snapshot(snap)
 
     def shutdown(self):
         self._pages["log"].shutdown()

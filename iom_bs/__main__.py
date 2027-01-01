@@ -24,15 +24,19 @@ from PySide6.QtWidgets import QApplication
 
 from . import diag
 from . import APP_NAME, APP_VERSION
+from . import card_compendium as cc
 from .app import autostart_enabled, install_crash_log, set_autostart
+from .card_combine import category_layout
 from .config import (
-    AUTOFARM_STATE_PATH, CARD_SHOT_DIR, ICON_PATH, LOGS_DIR, TEMPLATE_DIR,
-    TOOL_REBIRTH, TOOL_RELICS, load_config, save_config,
+    AUTOFARM_STATE_PATH, CARD_COMPENDIUM_PATH, CARD_SHOT_DIR, ICON_PATH,
+    LOGS_DIR, TEMPLATE_DIR, TOOL_CARD_COMPENDIUM, TOOL_REBIRTH, TOOL_RELICS,
+    load_config, save_config,
 )
 from .contracts import EngineCallbacks, RunSnapshot
 from .control import ControlError, encode_reply, execute, parse_request
 from .engine.scheduler import Engine, build_runtime_config
 from .logbus import LogBus, is_abnormal_entry
+from .ui.card_compendium_dialog import CardCompendiumDialog, normalize_chip
 from .ui.main_window import MainWindow
 from .ui.theme import build_qss
 from .ui.tray import Tray
@@ -138,7 +142,8 @@ def _idle_snapshot() -> RunSnapshot:
         step_total=0, step_label="", round_done=0, round_total=0,
         obelisk_ready_at=0.0, gap_total=0.0, gap_remaining=0.0, gift_total=0,
         shot_dir=CARD_SHOT_DIR, adb_serial="", obelisk_main_enabled=False,
-        obelisk_gap_enabled=False)
+        obelisk_gap_enabled=False, tool_name="", tool_running=False,
+        tool_index=0, tool_total=0, tool_label="")
 
 
 def _fmt_value(value) -> str:
@@ -175,6 +180,9 @@ class _MainApp:
         self._elapsed = 0.0
         self._last_snap = _idle_snapshot()
         self._bridge = _EngineBridge()
+        self._compendium_dialog = None
+        self._compendium_first_attempted = False
+        self._compendium_schedule_date = ""
 
         # 暂停监控：只有界面手动暂停（"user"）参与提醒/自动继续；--ctl 暂停（"ctl"，AI 操作用）不参与
         self._pause_source = ""
@@ -199,6 +207,9 @@ class _MainApp:
         settings_page.config_changed.connect(self.on_config_changed)
         settings_page.autostart_changed.connect(self.apply_autostart)
         tools_page.config_changed.connect(self.on_config_changed)
+        tools_page.compendium_check_requested.connect(self.on_compendium_check_clicked)
+        tools_page.compendium_stop_requested.connect(self.on_compendium_stop_clicked)
+        tools_page.compendium_view_requested.connect(self.on_compendium_view_clicked)
 
         self._bridge.log_line.connect(self._on_log_line)
         self._bridge.hit.connect(self._on_hit)
@@ -232,6 +243,13 @@ class _MainApp:
         self._poll_timer.setInterval(STATUS_POLL_MS)
         self._poll_timer.timeout.connect(self._poll_engine)
         self._poll_timer.start()
+
+        # 卡牌图鉴自动调度：首次启动全量 / 每晚 3:00 增量（24h 内核对过自动跳过）
+        self._compendium_schedule_timer = QTimer()
+        self._compendium_schedule_timer.setInterval(5000)
+        self._compendium_schedule_timer.timeout.connect(self._compendium_schedule_tick)
+        self._compendium_schedule_timer.start()
+        QTimer.singleShot(1200, self._compendium_schedule_tick)
 
         # 先 drain 一次启动期告警，再按配置决定 3 秒后自动开始
         self._pump_logs()
@@ -347,6 +365,11 @@ class _MainApp:
             "elapsed": round(max(0.0, float(elapsed)), 1),
             "last_error": snap.last_error,
             "adb_serial": snap.adb_serial,
+            "tool_name": snap.tool_name,
+            "tool_running": snap.tool_running,
+            "tool_index": snap.tool_index,
+            "tool_total": snap.tool_total,
+            "tool_label": snap.tool_label,
         }
 
     def ctl_quit(self) -> dict:
@@ -414,7 +437,8 @@ class _MainApp:
     def ctl_tool_set(self, tool_id: str, values: dict) -> dict:
         old = copy.deepcopy(self.cfg)
         target = {TOOL_RELICS: self.cfg.tools.relics_refresh,
-                  TOOL_REBIRTH: self.cfg.tools.rebirth}.get(tool_id)
+                  TOOL_REBIRTH: self.cfg.tools.rebirth,
+                  TOOL_CARD_COMPENDIUM: self.cfg.tools.card_compendium}.get(tool_id)
         if target is not None:
             target.update(values)
         summary = "tools set %s %s" % (
@@ -422,6 +446,204 @@ class _MainApp:
         self._ctl_commit(old, summary)
         self.window._pages["tools"].refresh_from_config()
         return {"tool": tool_id, "values": values}
+
+    # ------------------------------------------------------------ 卡牌图鉴（--ctl 与界面按钮共用）
+
+    def _start_compendium_request(self, mode: str = "auto", trigger: str = "manual"):
+        """投递核对请求；引擎未启动时临时/正常启动引擎，返回状态字典。"""
+        engine = self.engine
+        if engine is not None and not engine.is_alive():
+            self._poll_engine()
+            engine = self.engine
+        if engine is not None:
+            if not engine.request_compendium_check(
+                    mode=mode, trigger=trigger, exit_after=False):
+                raise ControlError("卡牌图鉴核对已在排队或进行中", 3)
+            return {"started": True, "mode": mode, "state": self._ctl_state()}
+        exit_after = not bool(self.cfg.auto_start)
+        if not self.start_engine(compendium_request={
+                "mode": mode, "trigger": trigger, "exit_after": exit_after}):
+            raise ControlError("启动引擎失败，详见运行日志", 3)
+        return {"started": True, "mode": mode, "state": self._ctl_state(),
+                "check_only": bool(exit_after)}
+
+    def ctl_compendium_status(self) -> dict:
+        engine = self.engine
+        if engine is not None and engine.is_alive():
+            snap = engine.snapshot()
+            pending = engine.compendium_request_pending()
+        else:
+            snap = self._last_snap
+            pending = False
+        data, err = cc.load_compendium()
+        running = bool(snap.tool_running and snap.tool_name == TOOL_CARD_COMPENDIUM)
+        return {
+            "running": running,
+            "pending": bool(pending),
+            "engine_state": self._ctl_state(),
+            "initialized": bool(data and data.get("initialized")),
+            "data_path": CARD_COMPENDIUM_PATH,
+            "summary": cc.compute_summary(data) if data else {},
+            "last_live_check": (data or {}).get("last_live_check"),
+            "last_pickup_sync": (data or {}).get("last_pickup_sync"),
+            "progress": {
+                "index": int(snap.tool_index or 0),
+                "total": int(snap.tool_total or 0),
+                "label": snap.tool_label or "",
+            } if running else {},
+            "error": err,
+        }
+
+    def ctl_compendium_check(self, mode: str | None = None) -> dict:
+        raw_mode = (mode or "").lower()
+        req_mode = raw_mode if raw_mode in ("full", "incremental") else "auto"
+        res = self._start_compendium_request(mode=req_mode, trigger="ctl")
+        self._publish_ctl("卡牌图鉴实机核对（%s）" % req_mode)
+        return res
+
+    def ctl_compendium_stop(self) -> dict:
+        engine = self.engine
+        if engine is None or not engine.is_alive():
+            raise ControlError("当前没有进行中的卡牌图鉴核对", 3)
+        if not engine.cancel_compendium_check():
+            raise ControlError("当前没有进行中的卡牌图鉴核对", 3)
+        self._publish_ctl("停止卡牌图鉴核对")
+        return {"stopping": True}
+
+    def _compendium_dialog_open(self, status=None, category=None, query=None):
+        data, err = cc.load_compendium()
+        dlg = self._compendium_dialog
+        if dlg is None:
+            dlg = CardCompendiumDialog(self.window)
+            self._compendium_dialog = dlg
+        dlg.set_data(data, err)
+        try:
+            view = dlg.set_view(status, category, query)
+        except ValueError as exc:
+            raise ControlError(str(exc), 2)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        return view
+
+    def ctl_compendium_show(self, status=None, category=None, query=None) -> dict:
+        chip = normalize_chip(status) if status is not None else "未满级"
+        if status is not None and not chip:
+            raise ControlError("未知状态筛选：%s（可选 all/not_maxed/maxed/unowned）"
+                               % status, 2)
+        cat = "全部分类" if category is None else str(category)
+        names = ["全部分类"] + [b["name"] for b in category_layout()]
+        if cat not in names:
+            alt = [n for n in names if n.lower().replace(" ", "_") == cat.lower()]
+            if not alt:
+                raise ControlError("未知分类：%s（可选：%s）"
+                                   % (cat, " / ".join(names)), 2)
+            cat = alt[0]
+        view = self._compendium_dialog_open(chip, cat,
+                                            "" if query is None else str(query))
+        self._publish_ctl("打开卡牌图鉴弹窗")
+        return {"open": True, "view": view}
+
+    def ctl_compendium_filter(self, status=None, category=None, query=None) -> dict:
+        dlg = self._compendium_dialog
+        if dlg is None or not dlg.isVisible():
+            raise ControlError("图鉴弹窗未打开，先用 compendium show", 3)
+        if status is not None and not normalize_chip(status):
+            raise ControlError("未知状态筛选：%s（可选 all/not_maxed/maxed/unowned）"
+                               % status, 2)
+        data, err = cc.load_compendium()
+        dlg.set_data(data, err)
+        try:
+            view = dlg.set_view(status, category, query)
+        except ValueError as exc:
+            raise ControlError(str(exc), 2)
+        self._publish_ctl("卡牌图鉴筛选 status=%s category=%s query=%s"
+                          % (view["status"], view["category"], view["query"]))
+        return {"open": True, "view": view}
+
+    def ctl_compendium_close(self) -> dict:
+        dlg = self._compendium_dialog
+        if dlg is None or not dlg.isVisible():
+            return {"closed": False}
+        dlg.close()
+        self._publish_ctl("关闭卡牌图鉴弹窗")
+        return {"closed": True}
+
+    def on_compendium_check_clicked(self):
+        try:
+            self._start_compendium_request(mode="auto", trigger="manual")
+        except ControlError as exc:
+            self.bus.publish("卡牌图鉴：%s" % exc.message)
+            return
+        self.bus.publish("卡牌图鉴：已请求立即实机核对")
+
+    def on_compendium_stop_clicked(self):
+        engine = self.engine
+        if engine is None or not engine.is_alive():
+            self.bus.publish("卡牌图鉴：当前没有进行中的核对")
+            return
+        if engine.cancel_compendium_check():
+            self.bus.publish("卡牌图鉴：已请求停止核对（当前卡动作完成后收尾）")
+        else:
+            self.bus.publish("卡牌图鉴：当前没有进行中的核对")
+
+    def on_compendium_view_clicked(self):
+        try:
+            self._compendium_dialog_open("未满级", "全部分类", "")
+        except ControlError as exc:
+            self.bus.publish("卡牌图鉴：%s" % exc.message)
+
+    def _compendium_schedule_tick(self):
+        """首次启动全量 / 每晚 3:00 增量；24h 内核对过跳过，暂停时跳过。"""
+        if self.quitting:
+            return
+        try:
+            if not bool(self.cfg.tools.card_compendium.get("enabled", True)):
+                return
+            engine = self.engine
+            if engine is not None and not engine.is_alive():
+                self._poll_engine()
+                engine = self.engine
+            if engine is not None and engine.compendium_busy():
+                return
+            data, err = cc.load_compendium()
+            if err:
+                due = "full"
+            else:
+                due = cc.check_due_mode(data)
+            if not due:
+                return
+            now = cc.now_local()
+            today = now.strftime("%Y-%m-%d")
+            first = (due == "full" and (
+                err or data is None or not data.get("initialized")
+                or data.get("catalog_signature") != cc.catalog_signature()))
+            if first:
+                if self._compendium_first_attempted:
+                    return
+                if engine is not None and engine.is_alive() and engine.paused:
+                    return
+                self._compendium_first_attempted = True
+                trigger = "first"
+            else:
+                if self._compendium_schedule_date == today:
+                    return
+                if engine is not None and engine.is_alive() and engine.paused:
+                    return
+                if self._stopping:
+                    return
+                self._compendium_schedule_date = today
+                trigger = "nightly"
+            try:
+                self._start_compendium_request(mode=due, trigger=trigger)
+            except ControlError as exc:
+                self.bus.publish("卡牌图鉴：自动核对未启动（%s）" % exc.message)
+                return
+            self.bus.publish("卡牌图鉴：已排队自动%s核对（%s）" % (
+                "全量" if due == "full" else "增量",
+                "首次启动" if trigger == "first" else "每晚 3:00"))
+        except Exception as exc:
+            self.bus.publish("卡牌图鉴：自动调度异常（%s）" % exc)
 
     def ctl_settings_set(self, values: dict) -> dict:
         values = dict(values)
@@ -486,7 +708,7 @@ class _MainApp:
 
     # ------------------------------------------------------------ 引擎控制
 
-    def start_engine(self) -> bool:
+    def start_engine(self, compendium_request=None) -> bool:
         if self.engine is not None:
             return False
         try:
@@ -509,6 +731,11 @@ class _MainApp:
         self._elapsed = 0.0
         self._last_snap = _idle_snapshot()
         self.window._pages["scripts"].clear_recent()
+        if compendium_request:
+            engine.request_compendium_check(
+                mode=compendium_request.get("mode", "auto"),
+                trigger=compendium_request.get("trigger", "manual"),
+                exit_after=bool(compendium_request.get("exit_after")))
         engine.start()
         self._poll_engine()
         return True
@@ -743,6 +970,12 @@ class _MainApp:
         self.quitting = True
         self._drain_timer.stop()
         self._poll_timer.stop()
+        self._compendium_schedule_timer.stop()
+        if self._compendium_dialog is not None:
+            try:
+                self._compendium_dialog.close()
+            except Exception:
+                pass
         engine = self.engine
         if engine is not None and engine.is_alive():
             try:

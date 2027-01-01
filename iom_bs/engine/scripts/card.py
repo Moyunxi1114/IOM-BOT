@@ -230,6 +230,10 @@ class CardScriptMixin:
         for _ in range(CARD_COMBINE_MAX_SCROLL_TRIES):
             if self._stop_flag.is_set():
                 return None
+            ccancel = getattr(self, "_compendium_cancel", None)
+            if (getattr(self, "_compendium_active", False) and ccancel is not None
+                    and ccancel.is_set()):
+                return None
             frame = self._grab_checked(0.3)
             if frame is None:
                 if not self._sleep(0.3):
@@ -558,6 +562,7 @@ class CardScriptMixin:
                 ok, _tier, _score = match_detail_title(
                     detail["title"], req.target, expected_tier=req.after_tier)
                 if ok:
+                    self._record_compendium_combine(req, detail)
                     return True
             if not self._card_click(loc["center"]):
                 return False
@@ -568,6 +573,7 @@ class CardScriptMixin:
             ok, _tier, _score = match_detail_title(
                 detail["title"], req.target, expected_tier=req.after_tier)
             if ok:
+                self._record_compendium_combine(req, detail)
                 return True
             if detail["title"] and attempt == 0:
                 # 点选后仍未到目标品阶：不再补点，留图失败
@@ -577,3 +583,12 @@ class CardScriptMixin:
         self._log("%s 成品复核失败：期望 %s %s，读到「%s」｜ 截图：%s"
                   % (name, req.after_tier, req.target.name, title, shot))
         return False
+
+    def _record_compendium_combine(self, req, detail):
+        """自动合成成功后同步卡牌图鉴；失败只写日志不打断挂机。"""
+        try:
+            from ...card_compendium import record_combine_result
+            record_combine_result(req.target.category, req.target.name,
+                                  req.after_tier, detail=detail)
+        except Exception as exc:
+            self._log("卡牌图鉴同步合成结果失败：%s" % exc)

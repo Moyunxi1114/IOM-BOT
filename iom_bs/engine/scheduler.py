@@ -47,7 +47,7 @@ from .scripts import (
 )
 from .scripts.event import GapReason, event_mode
 from .state import MainRoundState, RunState
-from .tools import RebirthToolMixin, RelicsToolMixin
+from .tools import CompendiumToolMixin, RebirthToolMixin, RelicsToolMixin
 
 # 空档小结固定字段顺序（其余脚本按登记顺序追加在后）
 GAP_SUMMARY_ORDER = ("Arcanist", "relics", "Event", "重生")
@@ -129,6 +129,7 @@ class Engine(
     SequenceScriptMixin,
     RelicsToolMixin,
     RebirthToolMixin,
+    CompendiumToolMixin,
     threading.Thread,
 ):
     """识别引擎线程。on_log(text, item) / on_hit(name, total) 在后台线程里调用，
@@ -195,6 +196,7 @@ class Engine(
         # _autofarm_ran_round_no = 实际运行轮的本轮序号（state.rounds，0 起），用于轮作废重来时不吃 CD
         self._autofarm_cd_left = 0
         self._autofarm_ran_round_no = -1
+        self._init_compendium_tool()
         engine_cfg = config.get("engine") or {}
         self._state = RunState(shot_dir=CARD_SHOT_DIR,
                                adb_serial=str(engine_cfg.get("adb_serial") or ""))
@@ -1018,6 +1020,8 @@ class Engine(
         end = time.monotonic() + max(0.0, float(seconds))
         while not self._stop_flag.is_set():
             self._consume_commands()
+            if self._compendium_pending():
+                return True
             if self._round_invalid:
                 return False
             left = end - time.monotonic()
@@ -1031,6 +1035,8 @@ class Engine(
         next_alive = time.monotonic() + alive_every if alive_every > 0 else 0.0
         while not self._stop_flag.is_set():
             self._consume_commands()
+            if self._compendium_pending():
+                return True
             if self._round_invalid:
                 return False
             if self.paused:
@@ -1117,6 +1123,8 @@ class Engine(
 
     def _gap_other_ready(self, deadline, pause_base, templates, last_run,
                          next_check, once_done=None):
+        if self._compendium_pending():
+            return True
         if self._gap_remaining(deadline, pause_base) <= 3.0:
             return False
         cands, _ = self._due_gap_candidates(
@@ -1171,6 +1179,11 @@ class Engine(
 
         while not self._stop_flag.is_set():
             self._consume_commands()
+            if self._compendium_pending():
+                self._maybe_run_pending_compendium()
+                if self._compendium_exit_requested:
+                    break
+                continue
             if self._round_invalid:
                 break
             if self.paused:
@@ -1482,6 +1495,11 @@ class Engine(
             # 空档里每 30 秒看一眼游戏还在不在，同时监听开关唤醒
             while not self._stop_flag.is_set():
                 self._consume_commands()
+                if self._compendium_pending():
+                    self._maybe_run_pending_compendium()
+                    if self._compendium_exit_requested:
+                        return False
+                    continue
                 if self._round_invalid:
                     return True
                 remain = self._gap_remaining(deadline, pause_base)
@@ -1647,6 +1665,10 @@ class Engine(
         try:
             self._begin_main_round(round_state)
             while not self._stop_flag.is_set():
+                if self._maybe_run_pending_compendium():
+                    if self._compendium_exit_requested:
+                        break
+                    continue
                 if not self._run_main_iteration(round_state):
                     break
         except Exception as exc:

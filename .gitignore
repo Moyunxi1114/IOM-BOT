@@ -19,6 +19,7 @@ desktop.ini
 # 运行期生成
 logs/
 config.json
+data/card_compendium.json
 
 # 说明：config.json 为本地运行期配置，不入库（缺失时程序按默认值自动生成）
 # templates/ 里的 png 入库，换模板同样有历史可查

@@ -115,7 +115,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 
 ## 五、工具页
 
-小工具集中放在这一页；每张工具卡右上角一个和脚本行同款的**启用开关**，再带各自的内容（relics刷新 带一行标准设置，重生 只有说明文字）。
+小工具集中放在这一页；每张工具卡右上角一个和脚本行同款的**启用开关**，再带各自的内容（relics刷新 带达标分母设置，重生 带目标世界下拉，卡牌图鉴 带立即核对/停止/查看图鉴按钮与当前统计）。
 
 - **relics刷新**：`Your Average ≥ 1/ [15000]`——只填分母 N（1–999999，步进 500，默认 15000），读到 `1/N` 且 `N ≤ 这个数` 就算达标。
   - **启用**：打开开关立即保存并生效（`config.json` 的 `tools.relics_refresh.enabled`），不用再点开始；引擎在挂机执行间隔**空闲**时自动跑（没有启用的间隔脚本 / Event gift 每段间隔检查完后的空档剩余时间 / 未启用 Event 的空闲段；有间隔脚本到期、空档剩余不足 30 秒、挂机暂停或停止时先让出，下段空档接着来）。Event 以资源/礼包模式持续填充空档时不会跑小工具。
@@ -131,6 +131,13 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
   - **空档小结**：本段空档跑过本工具就写 `重生 N 次`（0 次也写；没跑过不记），排在 `Arcanist → relics → Event` 之后。
   - **出错自动关闭**：点入口后页面没就绪超时、点击下发失败、回不到主界面、打开 Auto 后没变绿、转换炸弹没切成功、Buy All 双连点后 0.9 秒内没回红、橙色补确认多次仍无效、Contracts Buy Max 没切绿或点升级项多次页面没变化、楼层弹窗打不开/读不出当前世界或关不上时，强制保存识别截图 + 日志写明原因（文件名前缀 `rebirth_fail`），并自动关掉开关；想继续再手动打开。
   - 日志行首 `重生 `，如 `Upgrades Buy All 第 1 轮已确认回红，等待 1.0 秒后执行第 2 轮`、`Upgrades Buy All 第 2 轮已确认回红，等待 1.0 秒后返回主界面`、`Contracts：当前屏点掉 1 项可买升级项（已自动隐藏），当前屏无剩余可买`、`第 1 轮：Upgrades Buy All 两轮、Contracts 可买项已点，当前世界 2（目标世界 3），未到目标世界`、`第 2 轮：楼层弹窗当前世界 3（目标世界 3，已达到），执行重生`、`已执行重生（本段空档累计 1 次）`。
+- **卡牌图鉴**（卡片标题「卡牌图鉴」，默认启用）：只读数据工具，给 AI 做判断依据；数据保存在 `data\card_compendium.json`（运行期文件，不入库），界面只读、不改卡牌、不点 Combine / Ignite。
+  - **首次启动与自动核对**：第一次启动（没有数据 / 未完成全量 / 卡表有变化）自动全量核对一次（会操作游戏界面，实测约 15 分钟）；之后每晚 03:00 后的调度窗口做增量核对，距上次实机核对不足 24 小时跳过（例如当天 18:30 核对过，次日 03:00 未满 24 小时跳过，再次日 03:00 补做）；03:00 前不触发夜间核对，错过窗口下次启动补跑。
+  - **手动**：卡片上「立即核对」走同一套调度（首次全量，之后增量；无数据或卡表变化自动升为全量），「停止核对」在当前槽位结束后中止并保留已核对结果（未完成全量不会标记 initialized，下次仍全量；已完成全量后的中断不破坏已有完整数据）。
+  - **实机核对流程**：排在挂机安全切点执行；暂停挂机时也可手动核对（核对期间临时放行点击，结束恢复暂停）。进 Cards 页后先记下左上角 Menu Options 两个隐藏开关状态并临时关闭，逐张点击可点击卡片读取详情标题/品阶/进度/按钮（灰卡两次点不中按未拥有；Misc 槽位按详情标题动态匹配，顺序变化自动改为逐个点）；结束后在 `finally` 里用 raw ADB 还原两个开关并关闭 Cards 回主界面。全量扫 415 个可见槽位（另有 4 张未解锁 Misc 卡无卡位，全量结束时记「未解锁 · 无卡位」）；增量跳过已满级卡，复核未满级（含 Standard 未镀金 / Polychrome 未满 10 / Polychrome 封顶满级）、未拥有和待核对。不一致时以实机为准更新，日志写「卡牌图鉴不一致：…」并保存截图/现场（前缀 `card_compendium_change`）；详情读数不完整等异常保留旧记录并留痕（前缀 `card_compendium_fail`），不猜测满级。
+  - **Card 脚本同步**：Card 识别到卡牌提示框时同步更新图鉴（found → Gilded + 进度、got → Polychrome + 进度、新卡解锁 → 已拥有待核对，并写 `last_pickup_sync`）；自动合成复核通过后按成品更新（Gilded→Polychrome / Polychrome→Infernal 满级）。
+  - **查看图鉴**：打开只读弹窗，顶部统计（总数 / 已拥有 / 未满级 / 满级 / 未拥有 / 待核对）与上次核对记录，支持「全部 / 未满级 / 满级 / 未拥有」筛选、分类筛选与搜索；列表显示分类、卡名、品阶进度、状态、来源、核对时间与备注；说明里标注「Standard = 普通未镀金（未满级）」。
+  - **日志与开关**：日志行首 `卡牌图鉴`；开关 `tools.card_compendium.enabled` 默认开启（只控制自动调度；手动「立即核对」与 `--ctl compendium check` 仍可用）；数据写盘失败只写日志不拦主流程。
 
 ## 六、设置页
 
@@ -146,7 +153,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 | 脚本 | 分支 | 作用 |
 |---|---|---|
 | AutoFarm | 挂机 | 自动切层刷资源：雕像 / 观星 / 黑洞三模式（⚙ 模式切换；雕像钻石不足去向、观星刷取资源/升级星星子模式、黑洞自动/手动 Feed 与补齐顺序；雕像进度行/清除提示；默认关闭；Game JSON 统计同步、无人机套装/最优楼层切换、资源阶段末尾自动切换 Auto 炸弹（Bar 用推荐炸弹，Vein/Star 用 Veinmorpher (G)）、观星刷取资源按阈值选星只跟随 + Wish、升级星星红底连续升级、黑洞数值反查与 Feed；Contract 升级项由用户手动购买，脚本不自动操作；本次新增设置/子模式/黑洞选项/雕像旧记录校验仅离线与离屏验证，实机待复验） |
-| Card | 挂机 | 抽卡牌并 OCR 识别卡牌提示框；重要结果标红，识别失败留档截图。每次清理完左侧提示框后，如本次出现 10/10 卡牌（Gilded 点 Combine、Polychrome 点 Ignite），自动进 Cards 页定位并合成，等动画自然结束后点屏继续并复核成品品阶。 |
+| Card | 挂机 | 抽卡牌并 OCR 识别卡牌提示框；重要结果标红，识别失败留档截图。每次清理完左侧提示框后，如本次出现 10/10 卡牌（Gilded 点 Combine、Polychrome 点 Ignite），自动进 Cards 页定位并合成，等动画自然结束后点屏继续并复核成品品阶；识别到的卡牌拾取/合成结果同步写入卡牌图鉴。 |
 | Store | 挂机 | 商店免费礼包领取（图标绿色填充达标时自动点 Freebie Claim，随后返回主界面）。 |
 | Lootbug | 挂机 | 清理 Lootbug（带漂移判定）。 |
 | Founder&Lootfrog | 挂机 | 固定网格点击（无识别器）。 |
@@ -163,6 +170,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 |---|---|
 | relics刷新 | 挂机空档空闲时打开 Relics，重抽宝箱（200 钻石/次）并重新开启，直到 Divine 档 Your Average 达标（`1/N` 且 N ≤ 设定分母）；达标或出错自动关闭开关。 |
 | 重生 | 挂机空档空闲时先校对无人机 5 套、开楼层 Auto、确认自动炸弹为转换炸弹，之后每 60 秒 Upgrades 两轮 Buy All（每轮一次 adb 双连点，确认点过即通过；第 1 轮确认回红后固定等 1 秒再做第 2 轮，第 2 轮确认回红后固定等 1 秒再返回主界面，不再等结算）、进 Contracts 按 Buy Max 点当前屏亮红可买升级项；每轮点楼层切换按钮打开弹窗读当前世界，到达目标世界（2/3/4，默认4）就 Prestige 重生，循环到手动关或出错自动关。 |
+| 卡牌图鉴 | 只读图鉴数据：首次全量实机核对（415 可见槽位 + 4 张无卡位未解锁 Misc，共 419 张），之后每晚 03:00 增量（24 小时内核对过跳过，跳过满级，复核未满级 / 未拥有 / 待核对；不一致以实机为准留痕截图）；Card 拾取/合成同步更新；查看图鉴弹窗只读筛选。 |
 
 ## 八、托盘与退出
 
@@ -185,6 +193,7 @@ Windows 桌面挂机工具：自动操作手游 *Idle Obelisk Miner*（BlueStack
 - **AutoFarm 会自动买 Contract 升级项吗**：不会。自动购买 Contract 的功能已移除，Contracts 页面由你自行操作；脚本只负责刷资源、切无人机套装/楼层与切换 Auto 炸弹，也不会修改 Auto Complete 或倍率状态。
 - **AutoFarm 记录了等待状态怎么清**：打开 AutoFarm 参数窗，在「雕像进度」行右侧点「清除提示」，会清空 `logs\autofarm-state.json` 里的当前有效雕像等待记录；只有记录与当前进度一致时按钮才可点，过期记录界面会自动忽略（运行时首次校验到也会自动清掉）。观星子模式、黑洞 Feed 方式/补齐顺序都在同一张参数窗按模式显示。
 - **Card 会自动合成 10/10 卡牌吗**：会。每次 Card 清理完左侧提示框后，如本次出现过 10/10 卡牌，会自动进 Cards 页定位并点击一次 Combine/Ignite；等合成动画自然结束、结果页出现后点一次屏幕继续，回到网格复核成品品阶再关闭 Cards。该功能没有新增开关或界面选项；失败只在日志写明原因并留识别截图，不循环重试。
+- **卡牌图鉴什么时候自动核对 / 会动到我的卡吗**：默认开启，数据放 `data\card_compendium.json`。首次启动全量核对一次（约 15 分钟，期间会点 Cards 页逐张查看详情，不会点 Combine / Ignite）；之后每晚 03:00 后的调度窗口增量核对，距上次实机核对不足 24 小时（例如当天傍晚核对过，次日凌晨 03:00 未满 24 小时）跳过；跳过满级卡只复核未满级 / 未拥有 / 待核对，不一致以实机为准并留截图。核对时两个隐藏开关会临时关闭、结束后恢复原状（含停止 / 异常）；想手动刷新点卡片上的「立即核对」，中途可点「停止核对」。
 - **Codes 多久检查一次**：默认每 6 小时，可在脚本配置页 Codes 行点 ⚙ 改 1–24 小时；重启会按状态文件续期。抓取 Wiki 需要联网；失败/异常 30 分钟后重试，不影响其他脚本。
 - **日志显示「ADB 已断开」/ 模拟器没开**：引擎会按自愈规则重连或拉起 BlueStacks（`HD-Player.exe`）；也可以先手动打开模拟器再点开始。
 - **出问题怎么排查**：直接看 `logs\run-YYYYMMDD.log` 和 `logs\card-shots\日期\` 下同名的 `.jpg`（原图）、`.json`（动作/最近日志/状态）与 `_draw.jpg`（框选标注），日志行尾会给出 `截图/现场` 路径；把大概时间和现象告诉 AI 即可。
@@ -201,11 +210,11 @@ F:\IOM-BS-BOT\
   IOM-BOT.exe、_internal\        打包产物（不入库，PyInstaller 生成）
   LICENSE、README.md、技术说明.md、AGENTS.md（本地 AI 任务说明书，不入库）
   config.json                    运行期生成（不入库，缺失时按默认值自动生成）
-  iom_bs\                        源码包（__main__、control、param_schema、config、script_registry、contracts、game_json、best_floor、statues、stargazing、logbus、diag、device、vision、ocr、card_text、card_combine、codes、app）
+  iom_bs\                        源码包（__main__、control、param_schema、config、script_registry、contracts、game_json、best_floor、statues、stargazing、logbus、diag、device、vision、ocr、card_text、card_combine、card_compendium、codes、app）
     assets\                      app.ico（窗口/托盘图标）、chevron_down.svg（下拉框箭头）、card_catalog.json（卡牌目录）
     engine\                      scheduler（Engine 调度线程）、state、recovery、recognizers\、scripts\、tools\（小工具流程）
-    ui\                          theme、main_window、tray、log_model、pages\、widgets\
-  data\                          AutoFarm 静态数据表（statue_costs.json、stargazing_data.json、best_floor_data.json）
+    ui\                          theme、main_window、tray、log_model、card_compendium_dialog、pages\、widgets\
+  data\                          AutoFarm 静态数据表（statue_costs.json、stargazing_data.json、best_floor_data.json）与卡牌图鉴运行数据 card_compendium.json（运行期生成，不入库）
   models\rapidocr\               OCR 外置模型（不打包进 EXE）
   templates\                     模板与子目录（essence / event / LootbugCounterDigits）
   tools\pack_entry.py            打包入口（PyInstaller 用；源码运行用 python -m iom_bs）

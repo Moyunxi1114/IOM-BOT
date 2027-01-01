@@ -33,6 +33,11 @@ class RunState:
             "gift_total": 0,
             "shot_dir": str(shot_dir or ""),
             "adb_serial": str(adb_serial or ""),
+            "tool_name": "",
+            "tool_running": False,
+            "tool_index": 0,
+            "tool_total": 0,
+            "tool_label": "",
         }
 
     def update(self, **kwargs):
@@ -56,7 +61,9 @@ class RunState:
                     current_branch="", step_index=0, step_total=0,
                     step_label="", round_done=0, round_total=0,
                     obelisk_ready_at=0.0, gap_total=0.0,
-                    gap_deadline_monotonic=0.0, gap_pause_base=0.0)
+                    gap_deadline_monotonic=0.0, gap_pause_base=0.0,
+                    tool_name="", tool_running=False, tool_index=0,
+                    tool_total=0, tool_label="")
 
     def finish(self):
         """线程收尾：清掉当前项/空档字段；保留 error 状态供界面展示。"""
@@ -67,7 +74,8 @@ class RunState:
                 step_index=0, step_total=0, step_label="",
                 round_pending=False, round_display=None,
                 round_done=0, round_total=0,
-                gap_total=0.0, gap_deadline_monotonic=0.0, gap_pause_base=0.0)
+                gap_total=0.0, gap_deadline_monotonic=0.0, gap_pause_base=0.0,
+                tool_running=False, tool_label="")
             if not keep_error:
                 self._fields["phase"] = "stopped"
 
@@ -105,6 +113,11 @@ class RunState:
             adb_serial=str(st.get("adb_serial", "") or ""),
             obelisk_main_enabled=bool(ob_enabled and "Obelisk" in main_order),
             obelisk_gap_enabled=bool(ob_enabled and "Obelisk" in gap_order),
+            tool_name=str(st.get("tool_name", "") or ""),
+            tool_running=bool(st.get("tool_running", False)),
+            tool_index=int(st.get("tool_index", 0) or 0),
+            tool_total=int(st.get("tool_total", 0) or 0),
+            tool_label=str(st.get("tool_label", "") or ""),
         )
 
 

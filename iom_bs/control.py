@@ -131,6 +131,9 @@ def _dispatch(host, argv) -> dict:
     if cmd == "log":
         return _log(host, args)
 
+    if cmd == "compendium":
+        return _compendium(host, args)
+
     raise ControlError("未知命令：%s" % argv[0], 2)
 
 
@@ -214,3 +217,64 @@ def _log(host, args) -> dict:
         return host.ctl_log_clear()
 
     raise ControlError("未知 log 子命令：%s" % args[0], 2)
+
+
+_COMPENDIUM_FILTER_KEYS = ("status", "category", "query")
+
+
+def _compendium_filters(tokens):
+    out = {}
+    for tok in tokens:
+        if "=" not in tok:
+            raise ControlError("筛选项必须写成 key=value：%r" % tok, 2)
+        key, _, value = tok.partition("=")
+        key = key.strip().lower()
+        if key not in _COMPENDIUM_FILTER_KEYS:
+            raise ControlError("未知筛选项：%s（可选 status/category/query）" % key, 2)
+        if key in out:
+            raise ControlError("筛选项重复：%s" % key, 2)
+        out[key] = value
+    return out
+
+
+def _compendium(host, args) -> dict:
+    if not args:
+        _usage("compendium status|check|stop|show|filter|close ...")
+    sub = args[0].lower()
+    rest = args[1:]
+
+    if sub == "status":
+        if rest:
+            _usage("compendium status")
+        return host.ctl_compendium_status()
+
+    if sub == "check":
+        if not rest:
+            return host.ctl_compendium_check(None)
+        if len(rest) == 1 and rest[0].lower() in ("full", "incremental", "auto"):
+            return host.ctl_compendium_check(rest[0].lower())
+        _usage("compendium check [full|incremental|auto]")
+
+    if sub == "stop":
+        if rest:
+            _usage("compendium stop")
+        return host.ctl_compendium_stop()
+
+    if sub == "show":
+        vals = _compendium_filters(rest)
+        return host.ctl_compendium_show(vals.get("status"), vals.get("category"),
+                                        vals.get("query"))
+
+    if sub == "filter":
+        if not rest:
+            _usage("compendium filter status=...|category=...|query=...")
+        vals = _compendium_filters(rest)
+        return host.ctl_compendium_filter(vals.get("status"), vals.get("category"),
+                                          vals.get("query"))
+
+    if sub == "close":
+        if rest:
+            _usage("compendium close")
+        return host.ctl_compendium_close()
+
+    raise ControlError("未知 compendium 子命令：%s" % args[0], 2)

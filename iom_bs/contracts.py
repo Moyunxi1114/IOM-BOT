@@ -64,6 +64,12 @@ class RunSnapshot:
     adb_serial: str
     obelisk_main_enabled: bool
     obelisk_gap_enabled: bool
+    # 工具运行进度（当前仅卡牌图鉴实机核对使用；空字符串/False 表示没有工具在跑）
+    tool_name: str = ""
+    tool_running: bool = False
+    tool_index: int = 0
+    tool_total: int = 0
+    tool_label: str = ""
 
 
 @dataclass(frozen=True, slots=True)

@@ -29,6 +29,8 @@ from ...vision import (
     CARD_COMBINE_FLOAT_SEARCH_PAD, CARD_COMBINE_FLOAT_TEMPLATE_HALF_X,
     CARD_COMBINE_FLOAT_TEMPLATE_Y, CARD_COMBINE_SELECTED_RING_INSET,
     CARD_COMBINE_SLOT_H, CARD_COMBINE_SLOT_W, CARD_COMBINE_TITLE_BOX,
+    CARD_HIDE_CHECK_MAXED_BOX, CARD_HIDE_CHECK_UNOWNED_BOX,
+    CARD_HIDE_CHECK_WHITE_MIN, CARD_HIDE_PANEL_BOX, CARD_HIDE_PANEL_DARK_MIN,
 )
 from .base import RecognizerBase, CARD_BLOCK_GAP, CARD_BLOCK_LEFT, CARD_BLOCK_MIN_H, CARD_BLOCK_MIN_W, CARD_BOX_DARK_MAX, CARD_BOX_EDGE_MIN_FRAC, CARD_BOX_MAX_H, CARD_BOX_MIN_H, CARD_BOX_RIGHT_FRAC, CARD_CLICK_PRESS_MS, CARD_CLICK_RETRIES, CARD_CLICK_WAIT, CARD_CLICK_X, CARD_CLICK_Y, CARD_OCR_REGION, CARD_READ_TRIES, CARD_READ_WAIT, CARD_TEXT_LEFT, CARD_TEXT_RIGHT, CARD_TOP_BAND
 
@@ -512,6 +514,11 @@ class CardRecognizer(RecognizerBase):
             except Exception as exc:
                 self._io.log("卡牌 10/10 解析失败：%s" % exc)
                 request = None
+            try:
+                from ...card_compendium import record_pickup_text
+                record_pickup_text(text)
+            except Exception as exc:
+                self._io.log("卡牌图鉴同步拾取记录失败：%s" % exc)
         else:
             raw_show = " ｜ ".join(dict.fromkeys(r for r in raws if r)) or "（无文字）"
             shot = self.save_shot(
@@ -722,6 +729,30 @@ class CardRecognizer(RecognizerBase):
                                        CARD_COMBINE_COLOR_TOL) >= CARD_COMBINE_PANEL_MIN
                 and self._card_color_ratio(odds, CARD_COMBINE_ODDS_RGB,
                                            CARD_COMBINE_COLOR_TOL) >= CARD_COMBINE_ODDS_MIN)
+
+    def card_hide_menu_open(self, frame):
+        """Cards 左上 Menu Options 弹窗是否打开（黑底面板暗色占比）。"""
+        if frame is None or frame.size == 0:
+            return False
+        patch = self._card_crop_xyxy(frame, CARD_HIDE_PANEL_BOX)
+        if patch.size == 0:
+            return False
+        dark = (patch.max(axis=2) < 45)
+        return float(dark.mean()) >= CARD_HIDE_PANEL_DARK_MIN
+
+    def card_hide_options_state(self, frame):
+        """弹窗打开时返回 {'unowned': bool, 'maxed': bool}；弹窗未开返回 None。"""
+        if not self.card_hide_menu_open(frame):
+            return None
+        out = {}
+        for key, box in (("unowned", CARD_HIDE_CHECK_UNOWNED_BOX),
+                         ("maxed", CARD_HIDE_CHECK_MAXED_BOX)):
+            patch = self._card_crop_xyxy(frame, box)
+            if patch.size == 0:
+                return None
+            white = ((patch.min(axis=2) > 175).mean())
+            out[key] = bool(float(white) >= CARD_HIDE_CHECK_WHITE_MIN)
+        return out
 
     def card_overlay_state(self, frame):
         """识别全屏合成页：结果页返回 result，动画页返回 animation，否则 None。"""
