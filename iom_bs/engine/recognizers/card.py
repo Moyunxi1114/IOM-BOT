@@ -508,6 +508,8 @@ class CardRecognizer(RecognizerBase):
         event = None
         if text:
             self.save_shot(shot_frame, text)
+            diag.trace_event("read", stage="card_popup", ok=True,
+                             text=text[:160])
             self._io.log("[card] %s" % text)
             try:
                 from ...card_compendium import record_pickup_text
@@ -515,8 +517,18 @@ class CardRecognizer(RecognizerBase):
             except Exception as exc:
                 self._io.log("卡牌图鉴同步拾取记录失败：%s" % exc)
                 event = None
+            if event is not None:
+                diag.trace_event("read", stage="card_popup_event",
+                                 ok=True, text=text[:160],
+                                 event_type=event.get("event"),
+                                 progress=event.get("progress"),
+                                 found=event.get("found"))
         else:
             raw_show = " ｜ ".join(dict.fromkeys(r for r in raws if r)) or "（无文字）"
+            fid = diag.trace_frame(shot_frame, "卡牌提示框未识别")
+            diag.trace_event("read", stage="card_popup", ok=False,
+                             reason="unread", raws=list(raws or [])[:4],
+                             rejects=list(rejects or [])[:4], frame=fid)
             shot = self.save_shot(
                 shot_frame, "UNREAD %s" % raw_show[:120], force=True,
                 detail={"raws": list(raws or []), "rejects": list(rejects or [])},
@@ -539,6 +551,10 @@ class CardRecognizer(RecognizerBase):
         if key in seen:
             return
         seen.add(key)
+        fid = diag.trace_frame(shot_frame, "卡牌提示框消失")
+        diag.trace_event("read", stage="card_popup", ok=False,
+                         reason="vanished", raws=list(raws or [])[:4],
+                         frame=fid)
         shot = self.save_shot(
             shot_frame, "VANISHED %s" % raw_show[:120], force=True,
             detail={"raws": list(raws or [])},
@@ -596,6 +612,7 @@ class CardRecognizer(RecognizerBase):
         last_popup = None
         stuck = False
         self._card_fallback_shot_keys = set()
+        diag.trace_event("step", stage="card_popups_loop")
 
         while not self._io.is_stopped():
             if self._io.paused:
@@ -627,6 +644,9 @@ class CardRecognizer(RecognizerBase):
                     stuck = True
                     if cleared:
                         cleared -= 1
+                    diag.trace_event("result", stage="card_popups", ok=False,
+                                     reason="click_stuck", cleared=cleared,
+                                     retries=CARD_CLICK_RETRIES)
                     self._io.log("卡牌提示框补点 %d 次后仍未消失，先跳过本轮清理"
                               % CARD_CLICK_RETRIES)
                     break
@@ -672,7 +692,12 @@ class CardRecognizer(RecognizerBase):
                 self._io.log("卡牌提示框清理结束（共消除 %d 个，最后一个补点后仍未消失）"
                           % cleared)
         elif cleared:
+            if not stuck:
+                diag.trace_event("result", stage="card_popups", ok=True,
+                                 cleared=cleared)
             self._io.log("卡牌提示框已清空（共消除 %d 个）" % cleared)
+        else:
+            diag.trace_event("result", stage="card_popups", ok=True, cleared=0)
         return cleared
 
     # ---------- Cards 网格／详情／合成页识别（卡牌图鉴核对用）

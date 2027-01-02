@@ -92,6 +92,10 @@ class LootbugRecognizer(CardRecognizer, DroneRecognizer):
                       % cleared)
             value = self._lootbug_counter_value(frame)
         if value is None:
+            fid = diag.trace_frame(frame, "Lootbug 计数识别失败")
+            diag.trace_event("read", stage="lootbug_drift", ok=False,
+                             reason="counter_unreadable", threshold=threshold,
+                             anchor=[int(anchor[0]), int(anchor[1])], frame=fid)
             shot = self.save_shot(
                 frame, "Lootbug counter fail", force=True,
                 detail={"threshold": threshold, "anchor": [int(anchor[0]), int(anchor[1])]})
@@ -100,9 +104,17 @@ class LootbugRecognizer(CardRecognizer, DroneRecognizer):
                          diag.shot_suffix(shot)))
             return False
         if value <= threshold:
+            diag.trace_event("decision", stage="lootbug_drift", action="tap_anchor",
+                             value=value, threshold=threshold)
             self._io.log("Lootbug 计数 %d ≤ 阈值 %d，按原位 (%d, %d) 点击"
                       % (value, threshold, int(anchor[0]), int(anchor[1])))
             return False
+        diag.trace_event("decision", stage="lootbug_drift", action="find_bag",
+                         value=value, threshold=threshold)
         self._io.log("Lootbug 计数 %d > 阈值 %d，判定漂移，先找礼包"
                   % (value, threshold))
-        return self._lootbug_bag_click(frame)
+        ok = self._lootbug_bag_click(frame)
+        fid = diag.trace_frame(frame, "Lootbug 礼包点击前") if not ok else ""
+        diag.trace_event("result", stage="lootbug_bag", ok=bool(ok),
+                         value=value, threshold=threshold, frame=fid)
+        return ok

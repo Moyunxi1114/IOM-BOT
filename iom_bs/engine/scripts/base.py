@@ -22,15 +22,22 @@ class SequenceScriptMixin:
         self._last_seq_step = {}
         if name == "Obelisk":
             self._obelisk_dyn_fight = None
+        diag.trace_event("step", stage="sequence_start", script=name,
+                         steps=len(item.get("sequence") or []))
         ok = self._run_sequence(name, item, templates, (cx, cy))
         cost = time.monotonic() - t0
         if ok == "disabled":
             # 已识别的状态：伤害低于 Armor 自动关开关并返回主界面，不计完成也不记失败
+            diag.trace_event("result", stage="sequence", script=name, ok=False,
+                             action="disabled", reason="damage_below_armor")
             self._note_gap(name, "伤害低于 Armor，已自动关闭开关")
             return self._finish_action(name, done)
         if ok and name == "Obelisk" and not self._obelisk_confirm_main():
             ok = False
         if ok:
+            diag.trace_event("result", stage="sequence", script=name, ok=True,
+                             claimed=bool(getattr(self, "_early_claimed", False)),
+                             elapsed=round(cost, 2))
             self._record_hits(name, 1)
             if name == "Obelisk":
                 # 本空档内「Obelisk 本轮完成」次数（含领奖提前结束），供空档小结
@@ -42,6 +49,9 @@ class SequenceScriptMixin:
                 self._log("%s 本轮完成（%d 步，用时 %.1f 秒）"
                           % (name, len(item.get("sequence") or []), cost))
         elif not self._stop_flag.is_set():
+            diag.trace_event("result", stage="sequence", script=name, ok=False,
+                             reason=self._step_fail or "step_fail",
+                             step=getattr(self, "_last_seq_step", {}))
             self._note_skip(name, self._step_fail or "步骤失败")
             shot = None
             if self._step_fail != "Attack 不亮（冷却中）":
@@ -88,6 +98,9 @@ class SequenceScriptMixin:
         for index, step in enumerate(steps, 1):
             self._last_seq_step = {"index": index, "total": len(steps),
                                    "label": self._step_label(step)}
+            diag.trace_event("step", stage="seq_step", script=name,
+                             index=index, total=len(steps),
+                             label=self._step_label(step))
             self._state_update(step_index=index,
                                step_label=self._step_label(step))
             if self._stop_flag.is_set():
@@ -110,6 +123,9 @@ class SequenceScriptMixin:
                 if self._find_template(
                         skip_if, templates, probe,
                         float(step.get("skip_if_timeout", 0.6))) is not None:
+                    diag.trace_event("decision", stage="seq_step", script=name,
+                                     index=index, action="skip",
+                                     reason="skip_if", signal=skip_if)
                     self._log("%s 第 %d 步：界面已经是 %s 状态，跳过"
                                  % (name, index, skip_if))
                     continue
@@ -118,6 +134,9 @@ class SequenceScriptMixin:
             if part:
                 parts = item.get("parts") or {}
                 if not bool(parts.get(part, True)):
+                    diag.trace_event("decision", stage="seq_step", script=name,
+                                     index=index, action="skip",
+                                     reason="part_disabled", part=part)
                     self._log("%s 第 %d 步：%s 已关闭，跳过"
                               % (name, index, self._step_label(step)))
                     continue
@@ -227,10 +246,18 @@ class SequenceScriptMixin:
         else:
             self._log("%s 第 %d 步：未知就位信号 %s" % (name, index, signal or "（空）"))
             return False
-        hit, _frame = self._poll_frame(check, timeout, 0.12)
+        hit, frame = self._poll_frame(check, timeout, 0.12)
         if hit:
+            diag.trace_event("page", stage="wait_ready", script=name,
+                             index=index, ok=True, signal=signal,
+                             label=self._step_label(step))
             return True
         self._step_fail = "第 %d 步超时未等到 %s" % (index, self._step_label(step))
+        fid = diag.trace_frame(frame, "等待就位超时")
+        diag.trace_event("page", stage="wait_ready", script=name,
+                         index=index, ok=False, signal=signal,
+                         timeout=timeout, label=self._step_label(step),
+                         frame=fid)
         self._log("%s 第 %d 步：%s 超时（%.1fs），流程中止"
                   % (name, index, self._step_label(step), timeout))
         self._recovery.note_freeze_signal()
@@ -267,6 +294,10 @@ class SequenceScriptMixin:
                     if hit is not None:
                         x, y = int(hit[1][0]), int(hit[1][1])
                         self._do_tap(step, x, y)
+                        fid = diag.trace_frame(frame, "ClaimVictory 亮起")
+                        diag.trace_event("result", stage="claim_or_attack",
+                                         script=name, index=index, ok=True,
+                                         action="claimed", frame=fid)
                         self._log(
                             "%s 第 %d 步：%s → 同帧识别到 %s，已点击 (%d, %d)"
                             % (name, index, self._step_label(step),
@@ -276,6 +307,11 @@ class SequenceScriptMixin:
                         return "claimed"
                 if (name == "Obelisk"
                         and self._recognizer.obelisk_damage_below_armor(frame)):
+                    fid = diag.trace_frame(frame, "伤害低于 Armor")
+                    diag.trace_event("result", stage="claim_or_attack",
+                                     script=name, index=index, ok=False,
+                                     action="disabled",
+                                     reason="damage_below_armor", frame=fid)
                     self._log(
                         "%s 第 %d 步：%s —— 识别到伤害低于 Armor（右上角稿伤红字 + "
                         "按钮右侧红字警告），自动关闭 %s 启用开关并返回主界面，本轮结束"
@@ -291,6 +327,9 @@ class SequenceScriptMixin:
 
         if attack_hit is None:
             self._step_fail = "Attack 不亮（冷却中）"
+            diag.trace_event("decision", stage="claim_or_attack", script=name,
+                             index=index, action="stop",
+                             reason="attack_not_ready")
             self._log("%s 第 %d 步：%s —— 没看到 ClaimVictory 且 Attack 不亮（冷却中），不走长按"
                       % (name, index, self._step_label(step)))
             self._leave_and_stop(name, step)
@@ -300,12 +339,19 @@ class SequenceScriptMixin:
             dur = self._recognizer.fight_duration_seconds(frame)
             if dur is None:
                 self._step_fail = "未识别到 Fight Duration"
+                fid = diag.trace_frame(frame, "Fight Duration 未识别")
+                diag.trace_event("read", stage="fight_duration", script=name,
+                                 index=index, ok=False, reason="unreadable",
+                                 frame=fid)
                 self._log("%s 第 %d 步：%s —— 未识别到 Fight Duration，放弃长按"
                           % (name, index, self._step_label(step)))
                 self._leave_and_stop(name, step)
                 return "stop"
             secs = float(dur + 1)
             self._obelisk_dyn_fight = dur
+            diag.trace_event("read", stage="fight_duration", script=name,
+                             index=index, ok=True, seconds=int(dur),
+                             press_secs=round(secs, 1))
             self._device.long_press(int(pos[0]), int(pos[1]), secs)
             self._log("%s 第 %d 步：%s → 同帧未见 ClaimVictory，Attack 亮红，"
                       "Fight Duration %d:%02d（%d 秒）→ 长按 (%d, %d) %.1f 秒"
@@ -314,6 +360,9 @@ class SequenceScriptMixin:
                          int(pos[0]), int(pos[1]), secs))
             return "hold"
         secs = float(item.get("press_seconds") or 3.0)
+        diag.trace_event("decision", stage="claim_or_attack", script=name,
+                         index=index, action="long_press",
+                         press_secs=round(secs, 1))
         self._device.long_press(int(pos[0]), int(pos[1]), secs)
         self._log("%s 第 %d 步：%s → 同帧未见 ClaimVictory，Attack 亮红，长按 (%d, %d) %.1f 秒"
                   % (name, index, self._step_label(step),
@@ -339,6 +388,9 @@ class SequenceScriptMixin:
         if found is None:
             self._step_fail = "第 %d 步超时未找到 %s" % (
                 index, self._step_label(step))
+            diag.trace_event("decision", stage="locate_step", script=name,
+                             index=index, ok=False, action="abort",
+                             reason="not_found", label=self._step_label(step))
             self._log("%s 第 %d 步超时未找到 %s，流程中止"
                          % (name, index, self._step_label(step)))
             # 该出现的面板/按钮一直不出现，也算一次「画面不动」的信号

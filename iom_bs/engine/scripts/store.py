@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from ... import diag
+
 
 class StoreScriptMixin:
     """Store 脚本流程：通用序列流程 + 图标绿色填充度门控（ready_if_fill）。"""
@@ -19,6 +21,9 @@ class StoreScriptMixin:
         need = float(ready_fill.get("min_fill", 0.5))
         prev = self._fill_state.get(name)
         if frac < need:
+            diag.trace_event("decision", stage="store_fill", name=name,
+                             action="skip", frac=round(float(frac), 3),
+                             need=need, reason="fill_not_ready")
             if prev is None or abs(frac - prev) >= 0.05:
                 self._fill_state[name] = frac
                 self._log("%s 图标绿色填充度 %.2f，还没到 %.2f，继续等"
@@ -28,6 +33,8 @@ class StoreScriptMixin:
             if not in_gap:
                 self._set_current(None, None)
             return {"status": "skipped", "attempted": False}
+        diag.trace_event("decision", stage="store_fill", name=name,
+                         action="claim", frac=round(float(frac), 3), need=need)
         self._log("%s 图标绿色填充度 %.2f，已够 %.2f，去领取"
                   % (name, frac, need))
         self._fill_state[name] = frac

@@ -292,11 +292,15 @@ class CompendiumToolMixin:
         if not hit:
             if frame is None:
                 frame = self._grab_checked(0.3)
+            fid = diag.trace_frame(frame, "Cards 网格页未打开")
+            diag.trace_event("page", stage="compendium_open_cards", ok=False,
+                             reason="open_failed", frame=fid)
             shot = self._recognizer.save_shot(
                 frame, "card_compendium_fail", force=True,
                 detail={"reason": "open_cards"})
             self._log("卡牌图鉴：打不开 Cards 网格页 ｜ 截图：%s" % (shot or "（未保存）"))
             return False
+        diag.trace_event("page", stage="compendium_open_cards", ok=True)
         return True
 
     def _compendium_close_menu(self):
@@ -330,8 +334,12 @@ class CompendiumToolMixin:
                         "maxed": bool(state["maxed"]), "touched": False}
                 break
         if orig is None:
+            fail_frame = self._grab_checked(0.2)
+            fid = diag.trace_frame(fail_frame, "Menu Options 状态不可读")
+            diag.trace_event("page", stage="compendium_hide_menu", ok=False,
+                             reason="unreadable", frame=fid)
             shot = self._recognizer.save_shot(
-                self._grab_checked(0.2), "card_compendium_fail", force=True,
+                fail_frame, "card_compendium_fail", force=True,
                 detail={"reason": "hide_menu_unreadable"})
             self._log("卡牌图鉴：读不到 Menu Options 隐藏开关状态 ｜ 截图：%s"
                       % (shot or "（未保存）"))
@@ -354,11 +362,18 @@ class CompendiumToolMixin:
         frame = self._grab_checked(0.25)
         state = rec.card_hide_options_state(frame) if frame is not None else None
         if state is None or state["unowned"] or state["maxed"]:
+            diag.trace_event("page", stage="compendium_hide_menu", ok=False,
+                             reason="hide_toggle_failed", state=state)
             self._log("卡牌图鉴：无法把隐藏开关关掉（当前=%s），放弃本次核对" % state)
             return False, orig
         if not self._compendium_close_menu():
+            diag.trace_event("page", stage="compendium_hide_menu", ok=False,
+                             reason="menu_close_failed")
             self._log("卡牌图鉴：Menu Options 弹窗未能关闭，放弃本次核对")
             return False, orig
+        diag.trace_event("read", stage="compendium_hide_menu", ok=True,
+                         unowned=orig["unowned"], maxed=orig["maxed"],
+                         touched=bool(orig["touched"]))
         if orig["unowned"] or orig["maxed"]:
             self._log("卡牌图鉴：检测到隐藏开关开启，已临时关闭（原 unowned=%s maxed=%s，完成后恢复）"
                       % (orig["unowned"], orig["maxed"]))
@@ -401,7 +416,12 @@ class CompendiumToolMixin:
         按固定排版反推当前偏移；中间看不到任何标题条时按上一步滚动量估算继续滚。
         """
         lo, hi = self._compendium_band_offsets(block, r0, r1)
+        diag.trace_event("step", stage="compendium_align",
+                         category=block["name"], rows=[r0 + 1, r1 + 1])
         if lo > hi:
+            diag.trace_event("result", stage="compendium_align", ok=False,
+                             category=block["name"], rows=[r0 + 1, r1 + 1],
+                             reason="band_too_tall")
             self._log("卡牌图鉴：分类 %s 第 %d~%d 行高度超出网格"
                       % (block["name"], r0, r1))
             return None
@@ -420,6 +440,9 @@ class CompendiumToolMixin:
                 target_offset = float(anchor["top"]) - (y_lo + y_hi) / 2.0
                 break
         if target_offset is None:
+            diag.trace_event("result", stage="compendium_align", ok=False,
+                             category=block["name"], rows=[r0 + 1, r1 + 1],
+                             reason="no_anchor")
             self._log("卡牌图鉴：分类 %s 第 %d~%d 行找不到可见标题条锚点"
                       % (block["name"], r0, r1))
             return None
@@ -440,6 +463,11 @@ class CompendiumToolMixin:
             if offset is not None:
                 fits = self._compendium_band_fits(frame, block, r0, r1)
                 if fits is not None:
+                    diag.trace_event("result", stage="compendium_align",
+                                     ok=True, category=block["name"],
+                                     rows=[r0 + 1, r1 + 1],
+                                     offset=round(float(fits[0]), 1),
+                                     attempts=_ + 1)
                     return fits
                 retry = 0
                 if prev_offset is not None and abs(offset - prev_offset) <= 2.0:
@@ -479,9 +507,18 @@ class CompendiumToolMixin:
             if frame is not None:
                 fits = self._compendium_band_fits(frame, block, r0, r1)
                 if fits is not None:
+                    diag.trace_event("result", stage="compendium_align",
+                                     ok=True, category=block["name"],
+                                     rows=[r0 + 1, r1 + 1],
+                                     offset=round(float(fits[0]), 1),
+                                     recovered=True)
                     return fits
             if not self._sleep(0.2):
                 return None
+        fid = diag.trace_frame(frame, "分类行对齐失败")
+        diag.trace_event("result", stage="compendium_align", ok=False,
+                         category=block["name"], rows=[r0 + 1, r1 + 1],
+                         reason="not_fitted", frame=fid)
         shot = self._recognizer.save_shot(
             frame, "card_compendium_fail", force=True,
             detail={"reason": "align", "category": block["name"],
@@ -536,6 +573,9 @@ class CompendiumToolMixin:
         entry = {"category": card["category"], "name": card["name"],
                  "old": old_text, "new": new_text}
         ctx["changes"].append(entry)
+        diag.trace_event("read", stage="compendium_change", ok=True,
+                         category=card["category"], name=card["name"],
+                         old=old_text, new=new_text)
         shot = self._recognizer.save_shot(
             frame, "card_compendium_change", force=True,
             detail={"category": card["category"], "name": card["name"],
@@ -594,9 +634,17 @@ class CompendiumToolMixin:
             return None
         rec = self._recognizer
         tier = detail.get("tier") or ""
+        before_fid = diag.trace_frame(frame, "合成前详情")
+        diag.trace_event("decision", stage="compendium_combine", ok=True,
+                         category=card["category"], name=card["name"],
+                         tier=tier, action=action, after_tier=after_tier,
+                         progress=detail.get("progress"), frame=before_fid)
         self._log("卡牌图鉴：%s %s 为 %s 10/10 且 %s 可用，执行 %s → %s"
                   % (card["category"], card["name"], tier, action, action, after_tier))
         if not self._compendium_raw_tap(CARD_COMBINE_ACTION_POS):
+            diag.trace_event("result", stage="compendium_combine", ok=False,
+                             category=card["category"], name=card["name"],
+                             reason="tap_failed")
             return {"ok": False, "detail": detail, "frame": frame,
                     "reason": "点击 %s 失败" % action}
         started = time.monotonic()
@@ -614,8 +662,15 @@ class CompendiumToolMixin:
                 self._log("卡牌图鉴：%s 合成动画结束，结果页点屏继续" % card["name"])
                 dismissed, fr2 = self._compendium_dismiss_result()
                 if not dismissed:
+                    fail_frame = fr2 if fr2 is not None else fr
+                    fid = diag.trace_frame(fail_frame, "合成结果页未返回网格")
+                    diag.trace_event("result", stage="compendium_combine",
+                                     ok=False, category=card["category"],
+                                     name=card["name"],
+                                     reason="result_dismiss_failed",
+                                     frame=fid)
                     return {"ok": False, "detail": detail,
-                            "frame": fr2 if fr2 is not None else fr,
+                            "frame": fail_frame,
                             "reason": "结果页点屏后未回到 Cards 网格"}
                 last = fr2
                 reached_grid = True
@@ -627,6 +682,10 @@ class CompendiumToolMixin:
                 reached_grid = True
                 break
         if not reached_grid:
+            fid = diag.trace_frame(last, "合成动画结束超时")
+            diag.trace_event("result", stage="compendium_combine", ok=False,
+                             category=card["category"], name=card["name"],
+                             reason="anim_timeout", frame=fid)
             return {"ok": False, "detail": detail, "frame": last,
                     "reason": "等待合成动画结束超时（%.1fs）" % CARD_COMBINE_ANIM_TIMEOUT}
         # 回网格后复核成品：先读当前画面（可能仍停留在成品详情），不符再点原槽位重读
@@ -635,6 +694,9 @@ class CompendiumToolMixin:
         final_frame = rf if rf is not None else last
         target = cc.target_for(card)
         if target is None:
+            diag.trace_event("result", stage="compendium_combine", ok=False,
+                             category=card["category"], name=card["name"],
+                             reason="target_missing")
             return {"ok": False, "detail": detail, "frame": final_frame,
                     "reason": "卡表中找不到目标卡"}
         final_detail = None
@@ -652,6 +714,11 @@ class CompendiumToolMixin:
             matched, _tier, _score = match_detail_title(
                 title_now, target, expected_tier=after_tier)
             if matched:
+                fid = diag.trace_frame(final_frame, "合成后成品复核通过")
+                diag.trace_event("result", stage="compendium_combine", ok=True,
+                                 category=card["category"], name=card["name"],
+                                 action=action, after_tier=after_tier,
+                                 title=title_now, frame=fid)
                 return {"ok": True, "detail": final_detail,
                         "frame": final_frame, "reason": ""}
             if attempt == 0 and (not title_now or rec.cards_page_open(final_frame)):
@@ -659,6 +726,12 @@ class CompendiumToolMixin:
                 continue
             break
         title_now = (final_detail or {}).get("title") or "空"
+        fid = diag.trace_frame(final_frame, "合成后成品复核不符")
+        diag.trace_event("result", stage="compendium_combine", ok=False,
+                         category=card["category"], name=card["name"],
+                         action=action, after_tier=after_tier,
+                         title=title_now, reason="verify_mismatch",
+                         frame=fid)
         return {"ok": False, "detail": detail, "frame": final_frame,
                 "reason": "成品复核不符（期望 %s，读到「%s」）"
                           % (after_tier, title_now)}
@@ -702,6 +775,11 @@ class CompendiumToolMixin:
             # 两次点击都没有选中框：灰卡（未拥有）。Misc 的可见槽位理论上都是已解锁，
             # 读不到就保留旧记录并留痕，不把它误标成未拥有。
             if expected_card is None:
+                fid = diag.trace_frame(frame, "Misc 槽位点击无选中框")
+                diag.trace_event("result", stage="compendium_slot", ok=False,
+                                 reason="misc_slot_no_select",
+                                 category=block["name"], row=row + 1,
+                                 col=col + 1, frame=fid)
                 shot = rec.save_shot(frame, "card_compendium_fail", force=True,
                                      detail={"reason": "misc_slot_no_select",
                                              "row": row, "col": col})
@@ -717,6 +795,10 @@ class CompendiumToolMixin:
             self._compendium_record_change(ctx, expected_card, base, frame)
             return "updated", expected_card, dirty
         if not title:
+            fid = diag.trace_frame(frame, "卡牌详情标题未读出")
+            diag.trace_event("result", stage="compendium_slot", ok=False,
+                             reason="title_empty", category=block["name"],
+                             row=row + 1, col=col + 1, frame=fid)
             shot = rec.save_shot(frame, "card_compendium_fail", force=True,
                                  detail={"reason": "title_empty",
                                          "category": block["name"],
@@ -743,6 +825,12 @@ class CompendiumToolMixin:
                         if matched2:
                             matched, detail, frame, title = True, detail2, frame2, detail2.get("title") or ""
             if not matched:
+                fid = diag.trace_frame(frame, "卡牌详情标题不匹配")
+                diag.trace_event("result", stage="compendium_slot", ok=False,
+                                 reason="title_mismatch",
+                                 category=block["name"],
+                                 expected=expected_card["name"], read=title,
+                                 row=row + 1, col=col + 1, frame=fid)
                 shot = rec.save_shot(frame, "card_compendium_fail", force=True,
                                      detail={"reason": "title_mismatch",
                                              "category": block["name"],
@@ -768,6 +856,11 @@ class CompendiumToolMixin:
                         if card2 is not None:
                             card, detail, frame, title = card2, detail2, frame2, title2
             if card is None:
+                fid = diag.trace_frame(frame, "Misc 标题匹配失败")
+                diag.trace_event("result", stage="compendium_slot", ok=False,
+                                 reason="misc_title_unmatched",
+                                 category=block["name"], row=row + 1,
+                                 col=col + 1, read=title, frame=fid)
                 shot = rec.save_shot(frame, "card_compendium_fail", force=True,
                                      detail={"reason": "misc_title_unmatched",
                                              "row": row, "col": col, "read": title})
@@ -791,6 +884,10 @@ class CompendiumToolMixin:
             fail_frame = combine.get("frame")
             if fail_frame is None:
                 fail_frame = frame
+            fid = diag.trace_frame(fail_frame, "卡牌合成失败现场")
+            diag.trace_event("result", stage="compendium_slot", ok=False,
+                             reason="combine_failed", category=card["category"],
+                             name=card["name"], why=reason, frame=fid)
             shot = rec.save_shot(fail_frame, "card_compendium_fail", force=True,
                                  detail={"reason": "combine",
                                          "category": card["category"],
@@ -816,6 +913,11 @@ class CompendiumToolMixin:
             self._log("卡牌图鉴：%s %s 合成完成，实机复核通过，记录更新为 %s"
                       % (card["category"], card["name"], cc.card_value_text(card)))
         if card.get("status") == cc.STATUS_UNKNOWN:
+            fid = diag.trace_frame(frame, "卡牌详情读数不完整")
+            diag.trace_event("result", stage="compendium_slot", ok=False,
+                             reason="detail_incomplete",
+                             category=card["category"], name=card["name"],
+                             frame=fid)
             shot = rec.save_shot(frame, "card_compendium_fail", force=True,
                                  detail={"reason": "detail_incomplete",
                                          "category": card["category"],
@@ -841,6 +943,8 @@ class CompendiumToolMixin:
         if load_err:
             tag = "schema" if "schema" in load_err else "corrupt"
             backup = cc.archive_bad_compendium(tag=tag)
+            diag.trace_event("read", stage="compendium_state", ok=False,
+                             error=load_err, backup=backup or "")
             self._log("卡牌图鉴：%s；旧文件备份到 %s，本次改为全量核对"
                       % (load_err, backup or "（备份失败）"))
             old_state = None
@@ -906,6 +1010,9 @@ class CompendiumToolMixin:
                            tool_label="准备打开 Cards")
         self._log("卡牌图鉴实机核对开始：%s（%s），计划核对 %d 个槽位，跳过满级 %d 张"
                   % ("全量" if full else "增量", trigger, total, skipped_maxed))
+        diag.trace_event("step", stage="compendium_check", mode=mode,
+                         trigger=trigger, total=total,
+                         skipped_maxed=skipped_maxed)
         try:
             if not self._compendium_open_cards():
                 raise CompendiumAbort("打不开 Cards 网格页")
@@ -922,6 +1029,8 @@ class CompendiumToolMixin:
                 count = block["count"]
                 if rows <= 0:
                     continue
+                diag.trace_event("step", stage="compendium_block",
+                                 category=cname, rows=rows, count=count)
                 bands = [(0, rows - 1)] if rows <= 6 else [(0, 5), (6, rows - 1)]
                 dirty = False
                 for r0, r1 in bands:
@@ -997,6 +1106,9 @@ class CompendiumToolMixin:
                             if status == "error":
                                 ctx["errors"] += 1
                             self._state_update(tool_index=min(ctx["done"], total))
+                diag.trace_event("result", stage="compendium_block",
+                                 ok=True, category=cname,
+                                 checked=ctx["checked"], errors=ctx["errors"])
                 # 全量核对结束：Misc 未在可见槽位出现的 4 张未解锁卡记未拥有
                 if block["dynamic"] and full:
                     for card in state["cards"]:
@@ -1054,6 +1166,12 @@ class CompendiumToolMixin:
             self._log("卡牌图鉴写盘失败：%s" % exc)
         self._state_update(tool_index=total, tool_total=total, tool_label="")
         dur = record["duration_sec"]
+        diag.trace_event("result", stage="compendium_check",
+                         ok=(result == "ok"), result=result, mode=mode,
+                         trigger=trigger, checked=ctx["checked"],
+                         skipped_maxed=skipped_maxed,
+                         changes=len(ctx["changes"]), errors=ctx["errors"],
+                         duration_sec=round(dur, 1), error=error)
         if result == "ok":
             self._log("卡牌图鉴实机核对完成：核对 %d 张，跳过满级 %d 张，进度变化 %d 张，读数失败 %d 处，用时 %d 分 %.0f 秒"
                       % (ctx["checked"], skipped_maxed, len(ctx["changes"]),

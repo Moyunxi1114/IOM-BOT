@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import time
 
+from ... import diag
+
 
 class FounderLootfrogScriptMixin:
     """Founder&Lootfrog 脚本流程：rect 均分网格后批量点击。"""
@@ -37,14 +39,23 @@ class FounderLootfrogScriptMixin:
                          % (name, cols, rows, total, rect,
                             (total + batch - 1) // batch, batch))
         started = time.monotonic()
+        diag.trace_event("step", stage="grid_scan", name=name, cols=cols,
+                         rows=rows, total=total, batch=batch, rect=rect,
+                         order=order)
         count = 0
+        interrupted = ""
         for i in range(0, len(points), batch):
             if self._stop_flag.is_set():
+                interrupted = "stopped"
                 break
             # 中途可能被误点跳到 Google Play / 桌面，每批前确认还在游戏里
             # guard 返回 False 说明它动过手（游戏被拉回），这批点位的上下文已经没了，
             # 立刻中断本项，主循环会把这轮作废、从第一个勾选的脚本重来
             if not self._recovery.guard_foreground(name):
+                interrupted = "foreground_lost"
+                diag.trace_event("result", stage="grid_scan", name=name,
+                                 ok=False, reason=interrupted, count=count,
+                                 total=total)
                 self._log("%s 本次中断：游戏被拉回过，本轮重来" % name)
                 break
             part = points[i:i + batch]
@@ -57,6 +68,10 @@ class FounderLootfrogScriptMixin:
                 self._log("%s %d-%d/%d 已点（%d, %d）→（%d, %d）"
                              % (name, i + 1, i + len(part), total,
                                 part[0][0], part[0][1], part[-1][0], part[-1][1]))
+        if not interrupted:
+            diag.trace_event("result", stage="grid_scan", name=name,
+                             ok=bool(count >= total), count=count, total=total,
+                             elapsed=round(time.monotonic() - started, 2))
         self._log("%s 本轮完成（网格扫描 %d 点，用时 %.1f 秒）"
                      % (name, count, time.monotonic() - started))
         return count

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 
+from ... import diag
 from ...codes import (
     CODES_MAX_INVALID_ATTEMPTS, CODES_RETRY_SECONDS, CODES_STATE_PATH,
     clamp_interval_hours, classify_message, fetch_wikitext, format_clock,
@@ -67,6 +68,9 @@ class CodesScriptMixin:
         hit, frame = self._poll_frame(
             self._recognizer.codes_entry_ready, 1.7)
         if not hit:
+            fid = diag.trace_frame(frame, "Codes Options 未打开")
+            diag.trace_event("page", stage="codes_options", name=name,
+                             ok=False, reason="entry_missing", frame=fid)
             shot = self._recognizer.save_shot(
                 frame, "Codes options fail", force=True)
             self._log("%s Options 页没打开（看不到底部 Codes 入口），本次放弃 ｜ 截图：%s"
@@ -84,12 +88,16 @@ class CodesScriptMixin:
             hit, frame = self._poll_frame(
                 self._recognizer.codes_panel_open, 0.9)
         if not hit:
+            fid = diag.trace_frame(frame, "Codes 面板未打开")
+            diag.trace_event("page", stage="codes_panel", name=name,
+                             ok=False, reason="open_failed", frame=fid)
             shot = self._recognizer.save_shot(
                 frame, "Codes panel fail", force=True)
             self._log("%s Codes 面板打不开，本次放弃 ｜ 截图：%s"
                       % (name, shot or "（未保存）"))
             self._codes_close_panel(name)
             return False
+        diag.trace_event("page", stage="codes_panel", name=name, ok=True)
         return True
 
     def _codes_close_panel(self, name):
@@ -138,12 +146,20 @@ class CodesScriptMixin:
             else:
                 verdict = "match" if text == code else "mismatch"
             if verdict == "match":
+                diag.trace_event("decision", stage="codes_input", attempt=attempt,
+                                 ok=True, verdict=verdict)
                 return "ok"
+            diag.trace_event("decision", stage="codes_input", attempt=attempt,
+                             ok=False, verdict=verdict,
+                             read=(text or "")[:40])
             if attempt == 1:
                 self._log("Codes 回显核对未通过（%s，读到「%s」），清空重打"
                           % ("空回显" if verdict == "empty" else "不符",
                              text or "空"))
                 continue
+            fid = diag.trace_frame(frame, "Codes 回显核对失败")
+            diag.trace_event("result", stage="codes_input", ok=False,
+                             verdict=verdict, read=(text or "")[:40], frame=fid)
             shot = self._recognizer.save_shot(
                 frame, "Codes echo %s" % verdict, force=True)
             self._log("Codes 输入核对失败：%s（读到「%s」），跳过此码 ｜ 截图：%s"
@@ -169,6 +185,8 @@ class CodesScriptMixin:
             text, yellow = self._recognizer.read_codes_message(frame)
             if yellow:
                 if text and classify_message(text) != "checking":
+                    diag.trace_event("read", stage="codes_submit", ok=True,
+                                     text=text[:120])
                     return "ok", text, frame
                 continue
             # 没出现黄字且 Submit 已恢复常态红：点击可能被吞，补点一次
@@ -179,7 +197,12 @@ class CodesScriptMixin:
         if last_frame is not None:
             _, yellow = self._recognizer.read_codes_message(last_frame)
             if yellow:
+                fid = diag.trace_frame(last_frame, "Codes 提示文案未读出")
+                diag.trace_event("read", stage="codes_submit", ok=False,
+                                 reason="unreadable", frame=fid)
                 return "unreadable", "", last_frame
+        diag.trace_event("read", stage="codes_submit", ok=False,
+                         reason="timeout")
         return "timeout", "", last_frame
 
     def _codes_wait_reset(self):
@@ -260,6 +283,10 @@ class CodesScriptMixin:
         elif kind in ("account", "network"):
             entry["status"] = "pending"
             entry["attempts"] = int(entry.get("attempts") or 0) + 1
+            diag.trace_event("result", stage="codes_result", code=code,
+                             kind=kind, msg=(msg or "")[:120],
+                             status=entry["status"],
+                             attempts=entry["attempts"])
             self._log("Codes %s提示，本轮中止：%s → %s"
                       % ("账号/云存档" if kind == "account" else "网络",
                          code, msg))
@@ -272,6 +299,9 @@ class CodesScriptMixin:
                 frame, "Codes reply unknown", force=True)
             self._log("Codes 文案未归类（按已处理记录）：%s → %s ｜ 截图：%s"
                       % (code, msg or "空", shot or "（未保存）"))
+        diag.trace_event("result", stage="codes_result", code=code,
+                         kind=kind, msg=(msg or "")[:120],
+                         status=entry["status"], attempts=entry["attempts"])
         save_codes_state(state)
         return False
 
@@ -299,6 +329,8 @@ class CodesScriptMixin:
                     break
                 self._state_update(step_index=idx,
                                    step_label="兑换 %s" % code)
+                diag.trace_event("step", stage="codes_redeem_item", index=idx,
+                                 total=total, code=code)
                 input_state = self._codes_input(code)
                 if input_state == "aborted":
                     aborted = True
@@ -362,29 +394,41 @@ class CodesScriptMixin:
 
     def _run_codes_check(self, name, item):
         interval = clamp_interval_hours(item.get("interval_hours", 6))
+        diag.trace_event("step", stage="codes_check", name=name,
+                         interval_hours=interval)
         state, ok = load_codes_state(CODES_STATE_PATH)
         if not ok:
+            diag.trace_event("read", stage="codes_state", ok=False,
+                             reason="state_corrupt")
             self._log("Codes 状态文件损坏，已按空状态继续")
         try:
             wikitext = fetch_wikitext()
             rows = parse_reward_codes(wikitext)
         except Exception as exc:
             err = " ".join(str(exc).split())[:80]
+            diag.trace_event("result", stage="codes_wiki", ok=False,
+                             reason="fetch_failed", error=err)
             self._codes_schedule_retry(state, CODES_RETRY_SECONDS)
             self._log("Codes 抓取 wiki 失败（%s），%d 分钟后重试"
                       % (err, CODES_RETRY_SECONDS // 60))
             return
         if not rows:
+            diag.trace_event("result", stage="codes_wiki", ok=False,
+                             reason="parse_empty")
             self._codes_schedule_retry(state, CODES_RETRY_SECONDS)
             self._log("Codes 解析 wiki 失败（Reward Codes 为空），%d 分钟后重试"
                       % (CODES_RETRY_SECONDS // 60))
             return
         candidates = select_candidates(rows, state)
         if not candidates:
+            diag.trace_event("result", stage="codes_check", ok=True,
+                             wiki_rows=len(rows), candidates=0)
             self._codes_schedule_retry(state, interval * 3600)
             self._log("Codes 本轮完成：无新码（wiki 共 %d 个），下次检查 %s"
                       % (len(rows), format_clock(state["next_check_at"])))
             return
+        diag.trace_event("step", stage="codes_redeem", wiki_rows=len(rows),
+                         candidates=len(candidates))
         self._log("Codes 开始兑换：wiki 共 %d 个，待处理 %d 个"
                   % (len(rows), len(candidates)))
         info_by_code = {row["code"]: row for row in rows}
@@ -392,11 +436,16 @@ class CodesScriptMixin:
             state, candidates, info_by_code)
         if self._stop_flag.is_set() or self._round_invalid:
             save_codes_state(state)
+            diag.trace_event("result", stage="codes_check", ok=False,
+                             reason="stopped", stats=stats)
             if not self._round_invalid:
                 self._log("Codes 已停止，进度已保存，下次启动继续")
             return
         delay = CODES_RETRY_SECONDS if retry_soon else interval * 3600
         self._codes_schedule_retry(state, delay)
+        diag.trace_event("result", stage="codes_check", ok=True, stats=stats,
+                         retry_soon=retry_soon, aborted=aborted,
+                         next_delay_min=round(delay / 60.0, 1))
         if retry_soon:
             tail = "；%d 分钟后重试" % (delay // 60)
         else:

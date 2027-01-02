@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 
+from ... import diag
 from ...card_combine import category_layout
 from ...vision import (
     CARD_COMBINE_COL_STEP, CARD_COMBINE_GRID_X,
@@ -20,11 +21,20 @@ class CardScriptMixin:
     def _run_card_action(self, name, item, last_run, done):
         # Card 子脚本：正常清提示框并记命中；识别到 10/10 时交给卡牌图鉴核对
         last_run[name] = time.monotonic()
+        diag.trace_event("step", stage="card_clear")
         events = []
         cleared = self._recognizer.clear_card_popups(on_10of10=events.append)
+        diag.trace_event("read", stage="card_clear", ok=True, cleared=cleared)
         self._record_hits(name, cleared)
-        if events and not self._stop_flag.is_set():
+        queued = bool(events and not self._stop_flag.is_set())
+        if events:
+            diag.trace_event("decision", stage="card_10of10",
+                             count=len(events), queued=queued,
+                             events=[dict(e) for e in events[:5]])
+        if queued:
             self.request_compendium_after_card_10of10(events, name)
+        diag.trace_event("result", stage="card", ok=True, cleared=cleared,
+                         queued=queued)
         return self._finish_action(name, done)
 
     # ---------- 基础点击 / 拖动（卡牌图鉴核对也复用）

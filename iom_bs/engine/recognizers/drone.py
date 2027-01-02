@@ -288,19 +288,33 @@ class DroneRecognizer(RecognizerBase):
         """
         frame = self._wait_fuel_labels_ready()
         if frame is None:
+            diag.trace_event("result", stage="drone_fuel", name=name,
+                             index=index, ok=False, reason="no_frame")
             self._io.log("%s 第 %d 步：截不到画面，跳过" % (name, index))
             return
-        if not self.drone_fuel_labels_ready(frame):
+        labels_ready = self.drone_fuel_labels_ready(frame)
+        if not labels_ready:
+            diag.trace_event("page", stage="drone_fuel_labels", name=name,
+                             index=index, ok=False, reason="timeout")
             self._io.log("%s 第 %d 步：等 Fuel Drones 时间标签就位超时，按当前帧继续读"
                          % (name, index))
+        else:
+            diag.trace_event("page", stage="drone_fuel_labels", name=name,
+                             index=index, ok=True)
         max_hours = float(step.get("max_hours", 48))
         max_clicks = int(step.get("max_clicks", 30))
         slots = step.get("slots") or []
+        diag.trace_event("step", stage="drone_fuel", name=name, index=index,
+                         slots=len(slots), max_hours=max_hours)
         refilled = 0
         for i, slot in enumerate(slots, 1):
             text = self._read_drone_time(frame, slot.get("label"))
             pos = slot.get("pos")
-            if not self._time_need_refill(text, max_hours):
+            need_refill = self._time_need_refill(text, max_hours)
+            diag.trace_event("read", stage="drone_fuel_slot", slot=i,
+                             label=slot.get("label"), text=text or "",
+                             need_refill=need_refill, max_hours=max_hours)
+            if not need_refill:
                 shot = None
                 if not text:
                     shot = self.save_shot(
@@ -311,6 +325,9 @@ class DroneRecognizer(RecognizerBase):
                 continue
             if not pos:
                 continue
+            diag.trace_event("decision", stage="drone_fuel", slot=i,
+                             action="refill", start_text=text or "",
+                             max_clicks=max_clicks)
             for attempt in range(1, max_clicks + 1):
                 self._io.click(int(pos[0]), int(pos[1]))
                 refilled += 1
@@ -321,11 +338,17 @@ class DroneRecognizer(RecognizerBase):
                 text = self._read_drone_time(
                     frame, slot.get("label"))
                 if not self._time_need_refill(text, max_hours):
+                    diag.trace_event("result", stage="drone_fuel_slot", ok=True,
+                                     slot=i, clicks=attempt, text=text or "")
                     self._io.log("%s 第 %d 步：第 %d 架已补到 %s，够了"
                               % (name, index, i, text or "?"))
                     break
                 if attempt >= max_clicks:
                     scene_frame = frame if frame is not None else prev_frame
+                    fid = diag.trace_frame(scene_frame, "Drone 补油未达标")
+                    diag.trace_event("result", stage="drone_fuel_slot", ok=False,
+                                     slot=i, clicks=attempt, text=text or "",
+                                     reason="still_low", frame=fid)
                     shot = self.save_shot(
                         scene_frame, "Drone fuel refill fail", force=True,
                         detail={"slot": i, "attempts": attempt, "text": text,
@@ -335,6 +358,8 @@ class DroneRecognizer(RecognizerBase):
                                  diag.shot_suffix(shot)))
         if refilled == 0:
             self._io.log("%s 第 %d 步：燃料都够，本次没点" % (name, index))
+        diag.trace_event("result", stage="drone_fuel", name=name, index=index,
+                         ok=True, refilled=refilled)
         shot = self._io.grab_checked(0.15)
         if shot is not None:
             frame = shot

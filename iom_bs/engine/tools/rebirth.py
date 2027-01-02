@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import time
 
+from ... import diag
 from ...config import (
     REBIRTH_TARGET_WORLDS, REBIRTH_TARGET_WORLD_DEFAULT, TOOL_REBIRTH,
 )
@@ -67,6 +68,9 @@ class RebirthToolMixin:
         """空档空闲时跑 重生；非停止状态下结束都先退回主界面，返回结束原因。"""
         self._rebirth_gap_ran = True
         reason = self._rebirth_gap_loop(deadline, pause_base, yield_fn)
+        diag.trace_event("result", stage="rebirth_gap", ok=(reason == ""),
+                         reason=reason or "ok",
+                         prestiges=self._rebirth_gap_prestiges)
         if not self._stop_flag.is_set() and not self._round_invalid:
             self._back_to_main(quiet=True)
         return reason
@@ -88,6 +92,7 @@ class RebirthToolMixin:
 
     def _rebirth_gap_entry(self):
         """空档进入工具时校对一次：回主界面 → 5 套无人机（一致跳过）→ 楼层 Auto 开 → 转换炸弹。"""
+        diag.trace_event("step", stage="rebirth_entry")
         if not self._back_to_main(quiet=True):
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
@@ -109,8 +114,12 @@ class RebirthToolMixin:
         """主界面确认 / 打开楼层 Auto（亮绿即已开，暗色点一次并轮询复检）。"""
         frame = self._grab_checked(0.3)
         if frame is None:
+            diag.trace_event("page", stage="rebirth_auto", ok=False,
+                             reason="no_frame")
             return self._rebirth_fail("截不到主界面画面，无法确认楼层 Auto")
         if self._recognizer.rebirth_auto_enabled(frame):
+            diag.trace_event("page", stage="rebirth_auto", ok=True,
+                             already=True)
             self._log("重生 楼层 Auto 已是开启状态")
             return ""
         reason = self._rebirth_tap(REBIRTH_AUTO_POS)
@@ -121,7 +130,11 @@ class RebirthToolMixin:
         if not hit:
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
+            fid = diag.trace_frame(frame, "楼层 Auto 未变绿")
+            diag.trace_event("page", stage="rebirth_auto", ok=False,
+                             reason="not_green", frame=fid)
             return self._rebirth_fail("点击楼层 Auto 后按钮未变绿", frame)
+        diag.trace_event("page", stage="rebirth_auto", ok=True, toggled=True)
         self._log("重生 已打开楼层 Auto")
         return ""
 
@@ -170,6 +183,7 @@ class RebirthToolMixin:
 
     def _rebirth_round(self, index):
         """一轮：Upgrades Buy All 两轮 → Contracts 点可买升级项 → 查一次目标世界（到达就重生）。"""
+        diag.trace_event("step", stage="rebirth_round", index=index)
         reason = self._rebirth_enter(REBIRTH_UPGRADES_POS,
                                      self._recognizer.rebirth_buy_all_ready,
                                      "Upgrades")
@@ -178,6 +192,8 @@ class RebirthToolMixin:
         reason = self._rebirth_buy_all_rounds()
         if reason:
             return reason
+        diag.trace_event("step", stage="rebirth_phase", phase="upgrades_done",
+                         index=index)
         if not self._back_to_main(quiet=True):
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
@@ -191,6 +207,8 @@ class RebirthToolMixin:
         reason = self._rebirth_contracts_buy()
         if reason:
             return reason
+        diag.trace_event("step", stage="rebirth_phase", phase="contracts_done",
+                         index=index)
         if not self._back_to_main(quiet=True):
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
@@ -208,6 +226,8 @@ class RebirthToolMixin:
         if world is None:
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
+            diag.trace_event("page", stage="rebirth_floor_popup", ok=False,
+                             index=index, reason="world_unreadable")
             return self._rebirth_fail("点楼层切换按钮后未能识别楼层弹窗当前世界", frame)
         reason = self._rebirth_tap(FLOOR_CLOSE_POS)
         if reason:
@@ -217,11 +237,21 @@ class RebirthToolMixin:
         if not closed:
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
+            diag.trace_event("page", stage="rebirth_floor_popup", ok=False,
+                             index=index, reason="close_failed",
+                             world=world)
             return self._rebirth_fail("楼层弹窗关闭失败，未能回到主界面", frame)
-        if world < target_world:
+        reached = world >= target_world
+        diag.trace_event("read", stage="rebirth_world", index=index,
+                         world=world, target_world=target_world,
+                         reached=reached)
+        if not reached:
             self._log("重生 第 %d 轮：Upgrades Buy All 两轮、Contracts 可买项已点，"
                       "当前世界 %d（目标世界 %d），未到目标世界" % (index, world, target_world))
             return ""
+        diag.trace_event("decision", stage="rebirth", index=index,
+                         action="prestige", world=world,
+                         target_world=target_world)
         self._log("重生 第 %d 轮：楼层弹窗当前世界 %d（目标世界 %d，已达到），执行重生"
                   % (index, world, target_world))
         return self._rebirth_do_prestige()
@@ -258,8 +288,11 @@ class RebirthToolMixin:
         if not hit:
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
+            diag.trace_event("page", stage="buy_all", round=round_no, ok=False,
+                             reason="not_red_before_tap")
             return self._rebirth_fail(
                 "Upgrades Buy All 第 %d 轮前按钮不是红色" % round_no, frame)
+        diag.trace_event("step", stage="buy_all", round=round_no, ok=True)
         reason = self._rebirth_tap_pair(REBIRTH_BUY_ALL_POS)
         if reason:
             return reason
@@ -274,14 +307,24 @@ class RebirthToolMixin:
             if frame is not None:
                 last = frame
                 if self._rebirth_buy_all_red(frame):
+                    diag.trace_event("result", stage="buy_all", round=round_no,
+                                     ok=True, action="red_confirmed")
                     return ""
                 if self._recognizer.rebirth_buy_all_pending(frame):
+                    diag.trace_event("decision", stage="buy_all",
+                                     round=round_no,
+                                     action="single_confirm",
+                                     reason="orange_pending")
                     return self._rebirth_buy_all_tap_until(
                         self._rebirth_buy_all_red,
                         "Upgrades Buy All 第 %d 轮橙态补确认" % round_no)
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
             if time.monotonic() >= deadline:
+                fid = diag.trace_frame(last, "Buy All 未回红")
+                diag.trace_event("result", stage="buy_all", round=round_no,
+                                 ok=False, reason="timeout_not_red",
+                                 frame=fid)
                 return self._rebirth_fail(
                     "Upgrades Buy All 第 %d 轮双连点后 %.1f 秒内按钮未回红"
                     % (round_no, REBIRTH_BUY_ALL_FEEDBACK_TIMEOUT), last)
@@ -297,11 +340,17 @@ class RebirthToolMixin:
                 return reason
             hit, last = self._poll_frame(check, REBIRTH_BUY_ALL_FEEDBACK_TIMEOUT)
             if hit:
+                diag.trace_event("result", stage="buy_all", ok=True,
+                                 action="tap_until", attempts=attempt,
+                                 label=label)
                 if attempt > 1:
                     self._log("重生 %s：第 %d 次点击后生效" % (label, attempt))
                 return ""
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
+        diag.trace_event("result", stage="buy_all", ok=False,
+                         reason="tap_until_no_change", label=label,
+                         attempts=REBIRTH_BUY_ALL_TAP_ATTEMPTS)
         return self._rebirth_fail(
             "%s点了 %d 次按钮仍未变化" % (label, REBIRTH_BUY_ALL_TAP_ATTEMPTS), last)
 
@@ -309,10 +358,15 @@ class RebirthToolMixin:
 
     def _rebirth_contracts_buy(self):
         """Contracts 页：保证 Buy Max → 不滚动只点当前屏亮红可买项；点后变暗即停本轮。"""
+        diag.trace_event("step", stage="contracts")
         frame = self._grab_checked(0.3)
         if frame is None:
+            diag.trace_event("result", stage="contracts", ok=False,
+                             reason="no_frame")
             return self._rebirth_fail("Contracts 页截不到画面，无法确认 Buy Max")
         if not self._recognizer.rebirth_contract_max_selected(frame):
+            diag.trace_event("decision", stage="contracts",
+                             action="tap_buy_max", reason="not_selected")
             reason = self._rebirth_tap(REBIRTH_CONTRACT_MULT_POS)
             if reason:
                 return reason
@@ -321,7 +375,12 @@ class RebirthToolMixin:
             if not hit:
                 if self._stop_flag.is_set() or self._round_invalid:
                     return "aborted"
+                fid = diag.trace_frame(frame, "Buy Max 未变绿")
+                diag.trace_event("page", stage="contracts", ok=False,
+                                 reason="buy_max_not_selected", frame=fid)
                 return self._rebirth_fail("点击 Contracts Buy Max 后按钮未变绿", frame)
+            diag.trace_event("page", stage="contracts", ok=True,
+                             action="buy_max_selected")
             self._log("重生 Contracts 已切到 Buy Max")
         clicks = 0
         dark_stop = False
@@ -354,6 +413,10 @@ class RebirthToolMixin:
                     tapped = True
                     break
             if not tapped:
+                fid = diag.trace_frame(frame, "Contracts 升级项点击无变化")
+                diag.trace_event("result", stage="contracts", ok=False,
+                                 reason="row_tap_no_change", clicks=clicks,
+                                 y=cy, frame=fid)
                 return self._rebirth_fail(
                     "Contracts 升级项（y=%d）点了 %d 次页面仍无变化"
                     % (cy, REBIRTH_CONTRACT_TAP_RETRY + 1), frame)
@@ -362,6 +425,8 @@ class RebirthToolMixin:
             if state == "dark":
                 dark_stop = True
                 break
+        diag.trace_event("result", stage="contracts", ok=True, clicks=clicks,
+                         dark_stop=dark_stop)
         if dark_stop:
             self._log("重生 Contracts：点掉 %d 项可买升级项，点数不足转暗，等待下一轮补充点数"
                       % clicks)
@@ -376,6 +441,7 @@ class RebirthToolMixin:
 
     def _rebirth_do_prestige(self):
         """主界面 → 底部菜单 → Prestige → 双连点 Prestige 按钮 → 回主界面。"""
+        diag.trace_event("step", stage="prestige")
         reason = self._rebirth_enter(REBIRTH_MENU_POS, self._rebirth_page_other,
                                      "底部菜单")
         if reason:
@@ -389,6 +455,8 @@ class RebirthToolMixin:
         if reason:
             return reason
         self._rebirth_gap_prestiges += 1
+        diag.trace_event("result", stage="prestige", ok=True,
+                         prestiges=self._rebirth_gap_prestiges)
         self._log("重生 已执行重生（本段空档累计 %d 次）" % self._rebirth_gap_prestiges)
         if not self._back_to_main(quiet=True):
             if self._stop_flag.is_set() or self._round_invalid:
@@ -427,11 +495,17 @@ class RebirthToolMixin:
         if not hit:
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
+            fid = diag.trace_frame(frame, "%s 页未进入" % label)
+            diag.trace_event("page", stage="rebirth_enter", ok=False,
+                             label=label, frame=fid)
             return self._rebirth_fail("点击 %s 入口后没进入 %s 页" % (pos, label), frame)
+        diag.trace_event("page", stage="rebirth_enter", ok=True, label=label)
         return ""
 
     def _rebirth_fail(self, detail, frame=None):
         """出错收尾：强制存截图 + 写日志 + 自动关开关；返回 error。"""
+        diag.trace_event("result", stage="rebirth", ok=False,
+                         reason=str(detail)[:160])
         shot = None
         if frame is not None and getattr(frame, "size", 0):
             shot = self._recognizer.save_shot(frame, "rebirth fail", force=True)

@@ -343,8 +343,11 @@ class AutoFarmScriptMixin:
     def _run_autofarm_action(self, name, item, last_run, done):
         last_run[name] = time.monotonic()
         mode = self._af_read_mode(name)
+        diag.trace_event("step", stage="autofarm", mode=mode)
         self._log("AutoFarm 本轮开始（模式：%s）" % mode)
         if not self._ensure_main("AutoFarm"):
+            diag.trace_event("result", stage="autofarm", ok=False,
+                             reason="not_main", mode=mode)
             self._note_skip(name, "不在主界面")
             return self._finish_action(name, done)
         # 真正开跑的这一轮起算轮次冷却：接下来 AUTOFARM_ROUND_COOLDOWN 轮跳过 AutoFarm
@@ -353,6 +356,8 @@ class AutoFarmScriptMixin:
         try:
             self._maybe_sync_game_json_before_round()
         except Exception as exc:
+            diag.trace_event("result", stage="game_json_sync", ok=False,
+                             reason="exception", error=str(exc)[:120])
             self._log("AutoFarm Game JSON 同步异常（继续本轮）：%s" % exc)
         state = load_autofarm_state()
         wait = state.get("statue_wait") or {}
@@ -386,12 +391,22 @@ class AutoFarmScriptMixin:
                     elif need > 0 and mode == "statue" and gems < need:
                         self._set_item_param(name, "mode", fallback)
                         mode = fallback
+                        diag.trace_event("decision", stage="autofarm_mode",
+                                         action="switch_mode", new_mode=mode,
+                                         reason="gems_below_need",
+                                         gems=format_game_number(gems),
+                                         need=format_game_number(need))
                         self._log("AutoFarm 模式纠偏：顶栏钻石 %s < 需求 %s，已切到%s"
                                   % (format_game_number(gems), format_game_number(need),
                                      fallback_label))
                     elif need > 0 and mode in ("blackhole", "stargaze") and gems >= need:
                         self._set_item_param(name, "mode", "statue")
                         mode = "statue"
+                        diag.trace_event("decision", stage="autofarm_mode",
+                                         action="switch_mode", new_mode=mode,
+                                         reason="gems_reached_need",
+                                         gems=format_game_number(gems),
+                                         need=format_game_number(need))
                         self._log("AutoFarm 模式纠偏：顶栏钻石 %s ≥ 需求 %s，已切回雕像模式"
                                   % (format_game_number(gems), format_game_number(need)))
         if mode == "statue":
@@ -400,6 +415,7 @@ class AutoFarmScriptMixin:
             self._autofarm_stargaze(name, forced_farm=force_farm_for_wait)
         else:
             self._autofarm_blackhole(name)
+        diag.trace_event("result", stage="autofarm", ok=True, mode=mode)
         return self._finish_action(name, done)
 
     # ---------- Auto 炸弹切换
@@ -407,6 +423,10 @@ class AutoFarmScriptMixin:
     def _af_auto_bomb_fail(self, frame, target: str, stage_label: str, reason: str,
                            prefix: str = "AutoFarm"):
         tag = ("%s %s" % (prefix, stage_label)).strip()
+        fid = diag.trace_frame(frame, "自动炸弹切换失败")
+        diag.trace_event("result", stage="auto_bomb", ok=False, target=target,
+                         stage_label=stage_label, reason=reason,
+                         prefix=prefix, frame=fid)
         shot = self._recognizer.save_shot(
             frame, "AutoFarm auto bomb fail", force=True,
             detail={"stage": stage_label, "target": target, "reason": reason})
@@ -425,17 +445,25 @@ class AutoFarmScriptMixin:
                              prefix: str = "AutoFarm") -> bool:
         """资源阶段最后一步：打开 Bomb 面板，把左上角 Auto 切到目标炸弹并确认绿底 Stop。"""
         tag = ("%s %s" % (prefix, stage_label)).strip()
+        diag.trace_event("step", stage="auto_bomb", target=target,
+                         stage_label=stage_label, prefix=prefix)
         pos = AUTO_BOMB_CELLS.get(target)
         if pos is None:
+            diag.trace_event("result", stage="auto_bomb", ok=False,
+                             target=target, reason="unknown_bomb")
             self._log("%s 自动炸弹：未知炸弹 %s，跳过" % (tag, target))
             return False
         if self._stop_flag.is_set() or self._round_invalid:
             return False
         if not self._ensure_main(prefix):
+            diag.trace_event("result", stage="auto_bomb", ok=False,
+                             target=target, reason="not_main")
             self._log("%s 自动炸弹：不在主界面，跳过" % tag)
             return False
         tpl = self._template_for_match(AUTO_BOMB_PANEL_TEMPLATE)
         if tpl is None:
+            diag.trace_event("result", stage="auto_bomb", ok=False,
+                             target=target, reason="template_missing")
             self._log("%s 自动炸弹：缺少 %s 模板，跳过"
                       % (tag, AUTO_BOMB_PANEL_TEMPLATE))
             return False
@@ -511,6 +539,8 @@ class AutoFarmScriptMixin:
                     prefix=prefix)
                 return False
             panel_open = False
+            diag.trace_event("result", stage="auto_bomb", ok=True,
+                             target=target, stage_label=stage_label)
             self._log("%s 自动炸弹：已切到 %s（Auto 运行中）" % (tag, target))
             return True
         finally:
@@ -547,6 +577,10 @@ class AutoFarmScriptMixin:
             if warn:
                 self._log("AutoFarm 雕像：%s" % warn)
             if not steps:
+                diag.trace_event("decision", stage="statue", action="disable",
+                                 reason="all_complete", set_id=active_prog.set_id,
+                                 world=active_prog.world,
+                                 statue_stage=active_prog.max_stage)
                 self._log("AutoFarm 雕像：W%d 9 座%s已完成，自动关闭 AutoFarm 开关"
                           % (active_prog.world,
                              STATUE_STAGE_WORDS.get(active_prog.max_stage,
@@ -557,6 +591,9 @@ class AutoFarmScriptMixin:
             self._log("AutoFarm 雕像：缺少 Game JSON 缓存，降级按 Construct 条件区读取")
         conds, err = self._af_read_statue_conditions()
         if conds is None:
+            diag.trace_event("read", stage="statue", ok=False,
+                             reason="conditions_unreadable",
+                             error=err or "")
             self._log("AutoFarm 雕像：Construct 条件区读取失败：%s" % err)
             self._note_skip(name, "条件区不可读")
             return
@@ -579,6 +616,8 @@ class AutoFarmScriptMixin:
         if step is None:
             step = find_statue_step_for_conditions(conds, costs, stats)
         if step is None:
+            diag.trace_event("read", stage="statue", ok=False,
+                             reason="step_unmatched")
             self._log("AutoFarm 雕像：界面条件与成本表无法匹配，本轮跳过")
             return
         raw_row = find_raw_statue_row(costs, step.set_id, step.stage, step.step)
@@ -591,6 +630,9 @@ class AutoFarmScriptMixin:
             else:
                 self._log("AutoFarm 雕像：界面需求与成本表不一致，以界面读数为准继续")
         label = _world_step_label(step.world, step.stage, step.step)
+        diag.trace_event("step", stage="statue_step", set_id=step.set_id,
+                         world=step.world, statue_stage=step.stage,
+                         step=step.step, label=label)
 
         def satisfied(cond):
             cur, need = float(cond["cur"]), float(cond["need"])
@@ -616,23 +658,43 @@ class AutoFarmScriptMixin:
                 bar_missing.append((gap, idx, bar_name))
         if bar_missing:
             gap, idx, bar_name = max(bar_missing, key=lambda x: (x[0], -x[1]))
+            diag.trace_event("decision", stage="statue_resource",
+                             resource="bar", name=bar_name, stage_label=label,
+                             gap=round(float(gap), 3))
             self._log("AutoFarm 雕像 %s：Bar %s 未达标（缺口 %.1f%%），进入刷 Bar 流程"
                       % (label, bar_name, gap * 100.0))
-            if self._af_apply_resource_stage("bar", bar_name, label):
+            ok = self._af_apply_resource_stage("bar", bar_name, label)
+            diag.trace_event("result", stage="statue_resource", ok=bool(ok),
+                             resource="bar", name=bar_name, stage_label=label)
+            if ok:
                 self._record_hits(name, 1)
             return
         # 2) Vein 阶段
         if len(step.veins) and not satisfied(conds[4]):
             vein_name = step.veins[0][0]
+            diag.trace_event("decision", stage="statue_resource",
+                             resource="vein", name=vein_name,
+                             stage_label=label)
             self._log("AutoFarm 雕像 %s：Vein %s 未达标，进入刷 Vein 流程" % (label, vein_name))
-            if self._af_apply_resource_stage("vein", vein_name, label):
+            ok = self._af_apply_resource_stage("vein", vein_name, label)
+            diag.trace_event("result", stage="statue_resource", ok=bool(ok),
+                             resource="vein", name=vein_name,
+                             stage_label=label)
+            if ok:
                 self._record_hits(name, 1)
             return
         # 3) Star 阶段
         if len(step.stars) and not satisfied(conds[3]):
             star_name = step.stars[0][0]
+            diag.trace_event("decision", stage="statue_resource",
+                             resource="star", name=star_name,
+                             stage_label=label)
             self._log("AutoFarm 雕像 %s：Star %s 未达标，进入星星资源公共流程" % (label, star_name))
-            if self._af_star_resource_flow(star_name, config=True):
+            ok = self._af_star_resource_flow(star_name, config=True)
+            diag.trace_event("result", stage="statue_resource", ok=bool(ok),
+                             resource="star", name=star_name,
+                             stage_label=label)
+            if ok:
                 self._record_hits(name, 1)
             return
         # 4) Bar / Vein / Star 全齐 → 钻石判断
@@ -662,6 +724,12 @@ class AutoFarmScriptMixin:
                 name, "statue_gems_fallback",
                 AUTOFARM_STATUE_GEMS_FALLBACKS, "blackhole")
             fallback_label = "黑洞模式" if fallback == "blackhole" else "观星模式"
+            diag.trace_event("decision", stage="statue_gems",
+                             action="fallback", stage_label=label,
+                             top_gems=format_game_number(top_gems)
+                             if top_gems is not None else "",
+                             need=format_game_number(gems_need),
+                             fallback=fallback)
             self._log("AutoFarm 雕像 %s：Bar/Vein/Star 已齐但钻石不足（顶栏 %s / 需求 %s），"
                       "记录 waiting_gems 并切到%s"
                       % (label, format_game_number(top_gems),
@@ -674,14 +742,24 @@ class AutoFarmScriptMixin:
             "recorded_at": time.time(),
         }
         save_autofarm_state(state)
+        diag.trace_event("result", stage="statue_gems", ok=True,
+                         action="ready_notified", stage_label=label,
+                         top_gems=format_game_number(top_gems)
+                         if top_gems is not None else "",
+                         need=format_game_number(gems_need))
         self._log("AutoFarm 雕像 %s 六项条件已齐（顶栏钻石 %s）：请手动点 Gild Statue！"
                   "脚本不代点、不切模式、不关 AutoFarm"
                   % (label, format_game_number(top_gems)))
 
     def _af_apply_resource_stage(self, stage: str, resource_name: str,
                                  step_label: str) -> bool:
+        diag.trace_event("step", stage="resource_stage", kind=stage,
+                         resource=resource_name, step_label=step_label)
         stats = self._af_game_stats()
         if not stats:
+            diag.trace_event("result", stage="resource_stage", ok=False,
+                             kind=stage, resource=resource_name,
+                             reason="no_game_json")
             self._log("AutoFarm %s：缺少 Game JSON 缓存，无法计算 %s 推荐楼层，本轮跳过"
                       % (step_label, resource_name))
             return False
@@ -689,11 +767,17 @@ class AutoFarmScriptMixin:
         try:
             rec = recommend_for_target(stats, kind, resource_name, show_w4=True)
         except Exception as exc:
+            diag.trace_event("result", stage="resource_stage", ok=False,
+                             kind=stage, resource=resource_name,
+                             reason="best_floor_error", error=str(exc)[:120])
             self._log("AutoFarm %s：best floor 计算异常（%s）：%s"
                       % (step_label, resource_name, exc))
             return False
         floor = rec.best_floor
         if floor is None:
+            diag.trace_event("result", stage="resource_stage", ok=False,
+                             kind=stage, resource=resource_name,
+                             reason="no_floor", warning=rec.warning or "")
             self._log("AutoFarm %s：%s 无推荐楼层（%s）"
                       % (step_label, resource_name, rec.warning or "可能未解锁"))
             return False
@@ -701,30 +785,46 @@ class AutoFarmScriptMixin:
                   % (step_label, resource_name, int(floor), rec.recommended_bomb))
         self._af_apply_drone_template(stage)
         floor_ok = self._switch_floor(int(floor))
-        if floor_ok:
-            bomb = (rec.recommended_bomb if stage == "bar"
-                    else AUTOFARM_FIXED_AUTO_BOMBS.get(stage, ""))
-            self._af_ensure_auto_bomb(bomb, stage)
+        bomb = ((rec.recommended_bomb if stage == "bar"
+                 else AUTOFARM_FIXED_AUTO_BOMBS.get(stage, ""))
+                if floor_ok else "")
+        bomb_ok = self._af_ensure_auto_bomb(bomb, stage) if floor_ok else False
+        diag.trace_event("result", stage="resource_stage", ok=bool(floor_ok),
+                         kind=stage, resource=resource_name,
+                         step_label=step_label, floor=int(floor),
+                         bomb=bomb, bomb_ok=bool(bomb_ok))
         return bool(floor_ok)
 
     # ---------- 星星资源公共流程 / 观星模式
 
     def _af_star_resource_flow(self, star_name: str, *,
                                config: bool = True) -> bool:
+        diag.trace_event("step", stage="star_resource", star=star_name,
+                         config=config)
         data, _src = load_stargazing_data()
         if not data or not data.get("star_floors"):
+            diag.trace_event("result", stage="star_resource", ok=False,
+                             star=star_name, reason="no_star_floors")
             self._log("AutoFarm 星星流程：stargazing_data 缺少 star_floors，无法选 Wish 列")
             return False
         if not self._stargazing_enter("stars", "AutoFarm"):
+            diag.trace_event("result", stage="star_resource", ok=False,
+                             star=star_name, reason="enter_failed")
             return False
         follow_ok = False
         rot = None
         try:
             if not self._stargazing_disable_hide_maxed():
+                diag.trace_event("result", stage="star_resource", ok=False,
+                                 star=star_name, reason="hide_off_failed")
                 self._log("AutoFarm 星星流程：关闭隐藏满级失败，跳过")
                 return False
             card, last = self._stargazing_locate_star_card(star_name)
             if card is None:
+                fid = diag.trace_frame(last, "星卡定位失败")
+                diag.trace_event("result", stage="star_resource", ok=False,
+                                 star=star_name, reason="locate_failed",
+                                 frame=fid)
                 shot = self._recognizer.save_shot(
                     last, "AutoFarm star locate fail", force=True,
                     detail={"star": star_name})
@@ -735,15 +835,23 @@ class AutoFarmScriptMixin:
             rot = self._stargazing_apply_wish(star_name, data)
         finally:
             self._stargazing_exit()
+        drone_ok = False
         if config:
             drone_ok = self._af_apply_drone_template("star")
             self._af_ensure_auto_bomb(AUTOFARM_FIXED_AUTO_BOMBS["star"], "star")
-            return bool((follow_ok or rot) and drone_ok)
-        return bool(follow_ok or rot)
+            ok = bool((follow_ok or rot) and drone_ok)
+        else:
+            ok = bool(follow_ok or rot)
+        diag.trace_event("result", stage="star_resource", ok=ok,
+                         star=star_name, follow_ok=bool(follow_ok),
+                         wish=rot, drone_ok=bool(drone_ok), config=config)
+        return ok
 
     def _autofarm_stargaze(self, name: str, *, forced_farm: bool = False):
         submode = self._af_cfg_choice(
             name, "stargaze_submode", AUTOFARM_STARGAZE_SUBMODES, "farm")
+        diag.trace_event("step", stage="stargaze", submode=submode,
+                         forced_farm=bool(forced_farm))
         if forced_farm:
             if submode != "farm":
                 self._log("AutoFarm 观星：雕像等待钻石期间强制走刷取资源（忽略升级星星子模式）")
@@ -756,6 +864,8 @@ class AutoFarmScriptMixin:
 
     def _autofarm_stargaze_farm(self, name: str, *, waiting_guard: bool = False):
         cfg = self._item_cfg(name)
+        diag.trace_event("step", stage="stargaze_farm", name=name,
+                         waiting_guard=bool(waiting_guard))
         if waiting_guard:
             self._log("AutoFarm 观星：正在为雕像等待钻石，本轮强制走刷取资源"
                       "（不购买升级、不自动关闭）")
@@ -769,6 +879,10 @@ class AutoFarmScriptMixin:
             STARGAZE_THRESHOLD_DEFAULT_UNIT).strip().lower()
         mult = game_unit_multiplier(threshold_unit)
         if not math.isfinite(threshold_value) or threshold_value <= 0 or mult is None:
+            diag.trace_event("result", stage="stargaze_farm", ok=False,
+                             reason="bad_threshold",
+                             threshold_value=str(threshold_value),
+                             threshold_unit=threshold_unit)
             self._log("AutoFarm 观星：阈值配置非法（%s %s），跳过本轮不关闭开关"
                       % (threshold_value, threshold_unit))
             self._note_skip(name, "观星阈值配置非法")
@@ -777,16 +891,25 @@ class AutoFarmScriptMixin:
         threshold_label = "%.2f %s" % (threshold_value, threshold_unit)
         rows, err = self._af_read_currencies_stars()
         if rows is None:
+            diag.trace_event("result", stage="stargaze_farm", ok=False,
+                             reason="currencies_unreadable", error=err)
             self._log("AutoFarm 观星：Currencies Stars 列表读取失败：%s" % err)
             self._note_skip(name, "Currencies 列表不可读")
             return
         target, all_reached, err = select_stargaze_target(rows, threshold)
         if err:
+            diag.trace_event("read", stage="stargaze_target", ok=False,
+                             error=err)
             self._log("AutoFarm 观星：Currencies Stars 列表数值异常：%s" % err)
             self._note_skip(name, "Currencies 数值不可用")
             return
         if all_reached:
             unlocked = sum(1 for r in rows if r.get("value") is not None)
+            diag.trace_event("result", stage="stargaze_farm",
+                             ok=bool(waiting_guard),
+                             action="waiting" if waiting_guard else "disable",
+                             reason="all_reached",
+                             threshold=threshold_label, unlocked=unlocked)
             if waiting_guard:
                 self._log("AutoFarm 观星：全部已解锁星星达到阈值（阈值=%s，已解锁 %d 颗），"
                           "但仍在等雕像钻石，保持 AutoFarm 开启等待切回雕像"
@@ -801,6 +924,10 @@ class AutoFarmScriptMixin:
             held = float(target.get("value"))
         except (TypeError, ValueError):
             held = 0.0
+        diag.trace_event("read", stage="stargaze_target", ok=True,
+                         star=target_label, held=format_game_number(held),
+                         threshold=threshold_label, unlocked=sum(
+                             1 for r in rows if r.get("value") is not None))
         self._log("AutoFarm 观星：Currencies 选出目标 %s（持有 %s < 阈值 %s），"
                   "只做跟随 + Wish，不点购买升级"
                   % (target_label, format_game_number(held), threshold_label))
@@ -810,17 +937,25 @@ class AutoFarmScriptMixin:
         if not data.get("star_floors"):
             self._log("AutoFarm 观星：stargazing_data 缺少 star_floors，Wish 将跳过选列")
         if not self._stargazing_enter("stars", "AutoFarm"):
+            diag.trace_event("result", stage="stargaze_farm", ok=False,
+                             reason="enter_failed", star=target_label)
             self._note_skip(name, "无法进入 Stargazing")
             return
         follow_ok = False
         rot = None
         try:
             if not self._stargazing_disable_hide_maxed():
+                diag.trace_event("result", stage="stargaze_farm", ok=False,
+                                 reason="hide_off_failed", star=target_label)
                 self._log("AutoFarm 观星：关闭隐藏满级失败，跳过本轮不关闭开关")
                 self._note_skip(name, "隐藏满级开关失败")
                 return
             card, last = self._stargazing_locate_star_card(target_label)
             if card is None:
+                fid = diag.trace_frame(last, "观星目标星卡定位失败")
+                diag.trace_event("result", stage="stargaze_farm", ok=False,
+                                 reason="card_locate_failed",
+                                 star=target_label, frame=fid)
                 shot = self._recognizer.save_shot(
                     last, "AutoFarm stargaze card miss", force=True,
                     detail={"star": target_label})
@@ -836,12 +971,19 @@ class AutoFarmScriptMixin:
             self._stargazing_exit()
         drone_ok = self._af_apply_drone_template("star")
         self._af_ensure_auto_bomb(AUTOFARM_FIXED_AUTO_BOMBS["star"], "star")
-        if follow_ok or rot or drone_ok:
+        ok = bool(follow_ok or rot or drone_ok)
+        diag.trace_event("result", stage="stargaze_farm", ok=ok,
+                         star=target_label, follow_ok=bool(follow_ok),
+                         wish=rot, drone_ok=bool(drone_ok))
+        if ok:
             self._record_hits(name, 1)
 
     def _autofarm_stargaze_upgrade(self, name: str):
         data, _src = load_stargazing_data()
+        diag.trace_event("step", stage="stargaze_upgrade", name=name)
         if not self._stargazing_enter("stars", "AutoFarm"):
+            diag.trace_event("result", stage="stargaze_upgrade", ok=False,
+                             reason="enter_failed")
             self._note_skip(name, "无法进入 Stargazing")
             return
         follow_ok = False
@@ -849,6 +991,8 @@ class AutoFarmScriptMixin:
         try:
             status, frame = self._stargazing_ensure_hide_maxed()
             if status == "failed":
+                diag.trace_event("result", stage="stargaze_upgrade", ok=False,
+                                 reason="hide_failed")
                 self._log("AutoFarm 观星：隐藏满级回顶/开关处理失败，跳过本轮")
                 self._note_skip(name, "隐藏满级开关失败")
                 return
@@ -856,6 +1000,10 @@ class AutoFarmScriptMixin:
                 if not self._stargazing_disable_hide_maxed():
                     self._log("AutoFarm 观星：全满级判定后取消隐藏满级失败，未能恢复完整列表")
                 frame = self._grab_checked(0.3) or frame
+                fid = diag.trace_frame(frame, "观星无可升级星卡")
+                diag.trace_event("result", stage="stargaze_upgrade", ok=True,
+                                 action="disable", reason="all_maxed",
+                                 frame=fid)
                 shot = self._recognizer.save_shot(
                     frame, "AutoFarm stargaze all maxed", force=True)
                 self._log("AutoFarm 观星：已确认顶部且开启隐藏满级，恢复重试后仍无可见星卡，"
@@ -867,6 +1015,9 @@ class AutoFarmScriptMixin:
                 frame = self._grab_checked(0.3)
             cards = self._recognizer.read_visible_star_cards(frame) if frame is not None else []
             if not cards:
+                fid = diag.trace_frame(frame, "观星星卡列表为空")
+                diag.trace_event("result", stage="stargaze_upgrade", ok=False,
+                                 reason="empty_cards", frame=fid)
                 shot = self._recognizer.save_shot(
                     frame, "AutoFarm stargaze empty cards", force=True)
                 self._log("AutoFarm 观星：隐藏满级处理后未读到可见星卡，跳过本轮不关闭开关%s"
@@ -875,6 +1026,9 @@ class AutoFarmScriptMixin:
                 return
             top_card, frame, cards = self._stargazing_read_top_unmaxed_card()
             if top_card is None:
+                fid = diag.trace_frame(frame, "顶部星卡不稳定")
+                diag.trace_event("result", stage="stargaze_upgrade", ok=False,
+                                 reason="top_unstable", frame=fid)
                 shot = self._recognizer.save_shot(
                     frame, "AutoFarm stargaze top slot unstable", force=True)
                 seen = "、".join("%s(y=%d)" % (c["name"], c["y_title"])
@@ -885,6 +1039,8 @@ class AutoFarmScriptMixin:
                 self._note_skip(name, "顶部星卡读取不稳定")
                 return
             target_label = top_card["name"]
+            diag.trace_event("read", stage="stargaze_upgrade_target", ok=True,
+                             star=target_label, y=top_card["y_title"])
             self._log("AutoFarm 观星：按隐藏满级后顶部第一张星卡选择 %s（y=%d）"
                       % (target_label, top_card["y_title"]))
             card, last = self._stargazing_locate_star_card(target_label)
@@ -892,6 +1048,11 @@ class AutoFarmScriptMixin:
                 frame = self._grab_checked(0.25)
                 cards = self._recognizer.read_visible_star_cards(frame) if frame is not None else []
                 if not cards:
+                    fid = diag.trace_frame(last if last is not None else frame,
+                                           "目标星卡列表异常")
+                    diag.trace_event("result", stage="stargaze_upgrade",
+                                     ok=False, reason="list_vanished",
+                                     star=target_label, frame=fid)
                     shot = self._recognizer.save_shot(
                         last if last is not None else frame,
                         "AutoFarm stargaze list vanished", force=True)
@@ -900,6 +1061,10 @@ class AutoFarmScriptMixin:
                               % (target_label, (" ｜ 截图：" + shot) if shot else ""))
                     self._note_skip(name, "星卡列表异常")
                     return
+                fid = diag.trace_frame(last, "目标星卡未定位")
+                diag.trace_event("result", stage="stargaze_upgrade", ok=False,
+                                 reason="card_miss", star=target_label,
+                                 frame=fid)
                 shot = self._recognizer.save_shot(
                     last, "AutoFarm stargaze card miss", force=True)
                 self._log("AutoFarm 观星：未定位到目标星卡 %s%s"
@@ -907,6 +1072,8 @@ class AutoFarmScriptMixin:
                 return
             if card.get("buy_state") == "red":
                 bought = self._af_buy_located_star(card, target_label, 50)
+                diag.trace_event("result", stage="stargaze_upgrade", ok=True,
+                                 action="buy", star=target_label, bought=bought)
                 if bought > 0:
                     self._record_hits(name, 1)
                 return
@@ -922,19 +1089,29 @@ class AutoFarmScriptMixin:
             self._stargazing_exit()
         drone_ok = self._af_apply_drone_template("star")
         self._af_ensure_auto_bomb(AUTOFARM_FIXED_AUTO_BOMBS["star"], "star")
-        if follow_ok or rot or drone_ok:
+        ok = bool(follow_ok or rot or drone_ok)
+        diag.trace_event("result", stage="stargaze_upgrade", ok=ok,
+                         action="follow_wish", star=target_label,
+                         follow_ok=bool(follow_ok), wish=rot,
+                         drone_ok=bool(drone_ok))
+        if ok:
             self._record_hits(name, 1)
 
     # ---------- 黑洞模式
 
     def _autofarm_blackhole(self, name: str):
+        diag.trace_event("step", stage="blackhole", name=name)
         reqs, err = self._af_read_blackhole_requirements()
         if reqs is None:
+            diag.trace_event("result", stage="blackhole", ok=False,
+                             reason="requirements_unreadable", error=err)
             self._log("AutoFarm 黑洞：三槽读取失败：%s" % err)
             self._note_skip(name, "黑洞槽位不可读")
             return
         veins, stars, err = self._af_read_currencies_lists()
         if veins is None or stars is None:
+            diag.trace_event("result", stage="blackhole", ok=False,
+                             reason="currencies_unreadable", error=err)
             self._log("AutoFarm 黑洞：Currencies 列表读取失败：%s" % err)
             self._note_skip(name, "Currencies 列表不可读")
             return
@@ -942,9 +1119,14 @@ class AutoFarmScriptMixin:
         if resolved is None:
             raw_vals = ["槽%d=%s/%s" % (r["slot"], format_game_number(r["cur"]),
                                        format_game_number(r["need"])) for r in reqs]
+            diag.trace_event("result", stage="blackhole", ok=False,
+                             reason="resolve_failed", raw=raw_vals,
+                             error=rerr or "")
             self._log("AutoFarm 黑洞：三槽数值反查失败（%s；%s），本轮跳过不误切/不误点"
                       % (" / ".join(raw_vals), rerr))
             return
+        diag.trace_event("read", stage="blackhole_slots", ok=True,
+                         slots=resolved, warning=rerr or "")
         if rerr:
             self._log("AutoFarm 黑洞数值反查提示：%s" % rerr)
         self._log("AutoFarm 黑洞三槽识别：%s"
@@ -959,6 +1141,9 @@ class AutoFarmScriptMixin:
                       if isinstance(e, dict)]
             max_lv = max(levels) if levels else 0
             if max_lv and prog.black_hole_level >= max_lv:
+                diag.trace_event("decision", stage="blackhole", action="disable",
+                                 reason="max_level", level=prog.black_hole_level,
+                                 max_level=max_lv)
                 self._log("AutoFarm 黑洞：黑洞已满级（%d/%d），自动关闭 AutoFarm 开关"
                           % (prog.black_hole_level, max_lv))
                 self._disable_item(name)
@@ -967,11 +1152,18 @@ class AutoFarmScriptMixin:
             feed_mode = self._af_cfg_choice(
                 name, "blackhole_feed_mode", AUTOFARM_BLACKHOLE_FEED_MODES, "auto")
             if feed_mode == "manual":
+                diag.trace_event("decision", stage="blackhole",
+                                 action="wait_manual_feed",
+                                 reason="manual_mode")
                 self._log("AutoFarm 黑洞：三槽全部达标，手动 Feed 模式等待你手动点 Feed"
                           "（不点击、不关闭 AutoFarm）")
                 return
+            diag.trace_event("decision", stage="blackhole", action="feed")
             self._log("AutoFarm 黑洞：三槽全部达标，准备 Feed")
             status = self._stargazing_feed_black_hole()
+            diag.trace_event("result", stage="blackhole",
+                             ok=(status == "ok"), action="feed",
+                             status=status)
             if status in ("ok", "aborted"):
                 return
             if status != "error":
@@ -981,6 +1173,9 @@ class AutoFarmScriptMixin:
         unresolved = [r["slot"] for r in resolved
                       if r["cur"] < r["need"] and not r.get("name")]
         if unresolved:
+            diag.trace_event("result", stage="blackhole", ok=False,
+                             reason="unresolved_shortage",
+                             slots=unresolved)
             self._log("AutoFarm 黑洞：缺口槽位 %s 无法唯一识别资源名，本轮跳过不误切"
                       % "、".join(str(x) for x in unresolved))
             return
@@ -993,16 +1188,27 @@ class AutoFarmScriptMixin:
             if slot is None or slot["cur"] >= slot["need"]:
                 continue
             if slot_num == 1:
+                diag.trace_event("decision", stage="blackhole_fill",
+                                 slot=1, resource=slot["name"],
+                                 cur=format_game_number(slot["cur"]),
+                                 need=format_game_number(slot["need"]))
                 self._log("AutoFarm 黑洞：槽 1 矿脉 %s 未达标（%s/%s），进入刷 Vein 流程"
                           % (slot["name"], format_game_number(slot["cur"]),
                              format_game_number(slot["need"])))
-                if self._af_apply_resource_stage("vein", slot["name"], "黑洞槽1"):
-                    self._record_hits(name, 1)
+                ok = self._af_apply_resource_stage("vein", slot["name"], "黑洞槽1")
             else:
                 star_name = slot["name"]
+                diag.trace_event("decision", stage="blackhole_fill",
+                                 slot=slot_num, resource=star_name,
+                                 cur=format_game_number(slot["cur"]),
+                                 need=format_game_number(slot["need"]))
                 self._log("AutoFarm 黑洞：槽 %d 星 %s 未达标（%s/%s），走星星资源公共流程"
                           % (slot["slot"], star_name, format_game_number(slot["cur"]),
                              format_game_number(slot["need"])))
-                if self._af_star_resource_flow(star_name, config=True):
-                    self._record_hits(name, 1)
+                ok = self._af_star_resource_flow(star_name, config=True)
+            diag.trace_event("result", stage="blackhole", ok=bool(ok),
+                             action="fill", slot=slot_num,
+                             resource=slot["name"])
+            if ok:
+                self._record_hits(name, 1)
             return

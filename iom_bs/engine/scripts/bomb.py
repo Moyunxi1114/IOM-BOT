@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 
+from ... import diag
 from ...config import BOMB_CELLS
 from ...vision import match_one
 
@@ -26,11 +27,15 @@ class BombScriptMixin:
                 cells.append((int(round(px * self._viewport.kx)),
                               int(round(py * self._viewport.ky)), n))
             if not cells:
+                diag.trace_event("result", stage="bomb", name=name, ok=False,
+                                 reason="empty_queue")
                 self._log("%s 本轮跳过：炸弹列表为空" % name)
                 self._note_skip(name, "炸弹列表为空")
                 return 0
         else:
             cells = [(int(c[0]), int(c[1]), "") for c in (item.get("cells") or [])]
+        diag.trace_event("step", stage="bomb", name=name, total=len(cells),
+                         bombs=[c[2] for c in cells])
         fire = list(item.get("fire_all") or self._scale_point([762, 1690]))
         threshold = float(item.get("panel_threshold", 0.80))
         panel_template = item.get("panel_template") or "FireAll"
@@ -57,9 +62,14 @@ class BombScriptMixin:
                 # 点了开关面板也没出来，画面还一动不动，就是卡死的信号
                 self._recovery.note_frozen(before_fp, self._device.fingerprint(after_frame),
                                   "点炸弹面板开关")
+                fid = diag.trace_frame(after_frame, "炸弹面板未打开")
+                diag.trace_event("page", stage="bomb_panel", name=name, ok=False,
+                                 reason="open_timeout", frame=fid)
                 self._log("%s 本轮跳过：打不开炸弹面板" % name)
                 self._note_skip(name, "打不开面板")
                 return 0
+            diag.trace_event("page", stage="bomb_panel", name=name, ok=True,
+                             opened=True)
 
         fired = 0
         total = len(cells)
@@ -72,11 +82,16 @@ class BombScriptMixin:
             i += 1
             # 每枚炸弹动手前确认还在游戏里，中途闪退就停手，本轮会重来
             if not self._recovery.guard_foreground(name):
+                diag.trace_event("result", stage="bomb", name=name, ok=False,
+                                 reason="foreground_lost", fired=fired,
+                                 total=total)
                 self._log("%s 中断：游戏不在前台，本轮重来" % name)
                 return 0
             self._click(cx, cy)                 # 选中这个炸弹
             self._click(fire[0], fire[1])       # Fire All 一次
             fired += 1
+            diag.trace_event("decision", stage="bomb_fire", name=name,
+                             index=i, total=total, bomb=label or "炸弹")
             self._log("%s %d/%d %s 已发射"
                          % (name, i, total, label or "炸弹"))
             # 发射后复查面板；面板保持打开就立刻发下一枚
@@ -85,13 +100,22 @@ class BombScriptMixin:
                 continue
             restarts += 1
             if restarts > BOMB_PANEL_RETRIES:
+                diag.trace_event("result", stage="bomb", name=name, ok=False,
+                                 reason="panel_repeatedly_closed", fired=fired,
+                                 total=total, restarts=restarts)
                 self._log("%s 中断：炸弹面板反复被关闭，本轮跳过" % name)
                 self._note_skip(name, "面板反复被关闭")
                 return fired
+            diag.trace_event("retry", stage="bomb_panel", name=name,
+                             restarts=restarts, reason="panel_closed")
             self._log("%s 发射后炸弹面板不在，重新打开并从第 1 枚重新开始" % name)
             self._click(toggle[0], toggle[1])
             hit, _frame = self._poll_frame(panel_open, 0.8)
             if not hit:
+                fid = diag.trace_frame(_frame, "发射后炸弹面板打不开")
+                diag.trace_event("result", stage="bomb", name=name, ok=False,
+                                 reason="panel_reopen_failed", fired=fired,
+                                 total=total, frame=fid)
                 self._log("%s 中断：发射后打不开炸弹面板，本轮跳过" % name)
                 self._note_skip(name, "发射后打不开面板")
                 return fired
@@ -100,6 +124,8 @@ class BombScriptMixin:
 
         if item.get("close_after", True):
             self._click(toggle[0], toggle[1])
+        diag.trace_event("result", stage="bomb", name=name, ok=True,
+                         fired=fired, total=total, restarts=restarts)
         self._log("%s 本轮完成（共发射 %d 枚炸弹）" % (name, fired))
         return fired
 

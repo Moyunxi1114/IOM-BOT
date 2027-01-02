@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import time
 
+from ... import diag
 from ...codes import format_clock
 from ...config import GAME_JSON_PATH
 from ...game_json import (
@@ -200,6 +201,7 @@ class GameActionsMixin:
             self._game_json_ready_at = time.monotonic() + GAME_JSON_RETRY_SECONDS
             return False
         self._log("AutoFarm 开始同步 Game JSON（Stats → Export）")
+        diag.trace_event("step", stage="game_json_sync")
         orig_clip, orig_clip_ok = read_windows_clipboard()
         orig_is_json = bool(orig_clip_ok and orig_clip
                             and validate_game_stats_payload(orig_clip)[0] is not None)
@@ -225,12 +227,19 @@ class GameActionsMixin:
                 frame = self._grab_checked(0.4)
                 btn_state = self._recognizer.stats_export_state(frame) if frame is not None else "none"
             if btn_state == "none":
+                fid = diag.trace_frame(frame, "Export 按钮未识别")
+                diag.trace_event("read", stage="game_json_sync", ok=False,
+                                 reason="export_missing", frame=fid)
                 shot = self._recognizer.save_shot(frame, "AutoFarm stats export miss", force=True)
                 self._log("AutoFarm Game JSON 同步失败：未识别到 Export 按钮%s"
                           % ((" ｜ 截图：" + shot) if shot else ""))
                 self._game_json_ready_at = time.monotonic() + GAME_JSON_RETRY_SECONDS
                 return False
             if btn_state != "red":
+                fid = diag.trace_frame(frame, "Export 按钮状态异常")
+                diag.trace_event("page", stage="game_json_sync", ok=False,
+                                 reason="export_state", state=btn_state,
+                                 frame=fid)
                 shot = self._recognizer.save_shot(frame, "AutoFarm stats export state", force=True)
                 self._log("AutoFarm Game JSON 同步失败：Export 按钮状态异常（%s，新进 Stats 页应为红色）%s"
                           % (btn_state, (" ｜ 截图：" + shot) if shot else ""))
@@ -239,6 +248,8 @@ class GameActionsMixin:
             if not self._tap_pair(STATS_EXPORT_POS):
                 if self._stop_flag.is_set() or self._round_invalid:
                     return False
+                diag.trace_event("result", stage="game_json_sync", ok=False,
+                                 reason="export_tap_failed")
                 shot = self._recognizer.save_shot(
                     self._grab_checked(0.2), "AutoFarm stats export fail", force=True)
                 self._log("AutoFarm Game JSON 同步失败：Export 按钮双连点下发失败%s"
@@ -272,8 +283,13 @@ class GameActionsMixin:
                 self._back_to_main(quiet=True)
         data, err = validate_game_stats_payload(exported_raw)
         if data is None:
+            fail_frame = self._grab_checked(0.2)
+            fid = diag.trace_frame(fail_frame, "Game JSON 剪贴板无效")
+            diag.trace_event("read", stage="game_json_sync", ok=False,
+                             reason="clipboard_bad", error=err or "empty",
+                             frame=fid)
             shot = self._recognizer.save_shot(
-                self._grab_checked(0.2), "AutoFarm stats clipboard bad", force=True)
+                fail_frame, "AutoFarm stats clipboard bad", force=True)
             self._log("AutoFarm Game JSON 同步失败：%s（5 分钟后重试）%s"
                       % (err or "剪贴板为空", (" ｜ 截图：" + shot) if shot else ""))
             self._game_json_ready_at = time.monotonic() + GAME_JSON_RETRY_SECONDS
@@ -283,11 +299,16 @@ class GameActionsMixin:
         next_at = now + interval
         if not save_game_json_cache(GAME_JSON_PATH, data, fetched_at=now,
                                     next_update_at=next_at):
+            diag.trace_event("result", stage="game_json_sync", ok=False,
+                             reason="save_failed")
             self._log("AutoFarm Game JSON 写入 logs\\game-stats.json 失败（5 分钟后重试）")
             self._game_json_ready_at = time.monotonic() + GAME_JSON_RETRY_SECONDS
             return False
         self._game_json_ready_at = time.monotonic() + interval
         st = data.get("stats") or {}
+        diag.trace_event("result", stage="game_json_sync", ok=True,
+                         version=data.get("version") or "?",
+                         floor=int(float(st.get("current_floor", 0) or 0)))
         self._log("AutoFarm Game JSON 更新完成（%s，当前第 %d 层，下次更新 %s）"
                   % (data.get("version") or "?",
                      int(float(st.get("current_floor", 0) or 0)),
@@ -303,10 +324,16 @@ class GameActionsMixin:
         if not self._ensure_main("AutoFarm"):
             return False
         world, floor_pt = floor_to_world_and_pos(target_floor)
+        diag.trace_event("step", stage="switch_floor", target_floor=int(target_floor),
+                         world=world)
         self._af_click(FLOOR_BTN_POS)
         cur_world, frame = self._poll_frame(
             lambda f: self._recognizer.floor_popup_world(f), 1.6)
         if cur_world is None:
+            fid = diag.trace_frame(frame, "楼层弹窗未打开")
+            diag.trace_event("page", stage="switch_floor", ok=False,
+                             reason="popup_missing", target_floor=int(target_floor),
+                             world=world, frame=fid)
             shot = self._recognizer.save_shot(frame, "AutoFarm floor popup fail", force=True)
             self._log("AutoFarm 切楼层失败：未打开楼层弹窗%s"
                       % ((" ｜ 截图：" + shot) if shot else ""))
@@ -317,6 +344,10 @@ class GameActionsMixin:
             hit, frame = self._poll_frame(
                 lambda f: self._recognizer.floor_popup_world(f) == world, 1.2)
             if not hit:
+                fid = diag.trace_frame(frame, "楼层世界页签未选中")
+                diag.trace_event("page", stage="switch_floor", ok=False,
+                                 reason="world_tab_fail", cur_world=cur_world,
+                                 want_world=world, frame=fid)
                 shot = self._recognizer.save_shot(frame, "AutoFarm floor world fail", force=True)
                 self._log("AutoFarm 切楼层失败：World %d 页签未选中%s"
                           % (world, (" ｜ 截图：" + shot) if shot else ""))
@@ -329,11 +360,17 @@ class GameActionsMixin:
             self._af_click(FLOOR_CLOSE_POS)
             if not self._sleep(0.25):
                 return False
+            fid = diag.trace_frame(after, "切层未生效")
+            diag.trace_event("page", stage="switch_floor", ok=False,
+                             reason="floor_tap_fail", target_floor=int(target_floor),
+                             world=world, frame=fid)
             shot = self._recognizer.save_shot(after, "AutoFarm floor tap fail", force=True)
             self._log("AutoFarm 切到第 %d 层未生效（可能未解锁）%s"
                       % (int(target_floor), (" ｜ 截图：" + shot) if shot else ""))
             self._back_to_main(quiet=True)
             return False
+        diag.trace_event("result", stage="switch_floor", ok=True,
+                         target_floor=int(target_floor), world=world)
         self._log("AutoFarm 已切换至第 %d 层（World %d）" % (int(target_floor), world))
         return True
 
@@ -348,6 +385,8 @@ class GameActionsMixin:
             owned = owned_drones_from_stats(stats)
             want = [s for s in want if s in owned][:drone_slot_cap_from_stats(stats)]
         if not want:
+            diag.trace_event("result", stage="drone_suits", label=label,
+                             ok=False, reason="no_target")
             self._log("%s 无人机 Suits：无可用目标套装" % label)
             return False
         if self._stop_flag.is_set() or self._round_invalid:
@@ -385,7 +424,11 @@ class GameActionsMixin:
                 current = self._recognizer.read_drone_suits_equipped(frame)
             want_set = set(want)
             cur_set = set(current)
+            diag.trace_event("step", stage="drone_suits", label=label,
+                             want=want, current=sorted(cur_set))
             if cur_set == want_set:
+                diag.trace_event("result", stage="drone_suits", label=label,
+                                 ok=True, changed=False, want=want)
                 self._log("%s 无人机 Suits 已与目标一致，无需切换" % label)
                 return True
 
@@ -430,11 +473,18 @@ class GameActionsMixin:
                 check = self._grab_checked(0.35)
                 after_set = set(self._recognizer.read_drone_suits_equipped(check)) if check is not None else set()
             if after_set != want_set:
+                fid = diag.trace_frame(check, "无人机套装不一致")
+                diag.trace_event("result", stage="drone_suits", label=label,
+                                 ok=False, reason="mismatch", want=want,
+                                 actual=sorted(after_set), frame=fid)
                 shot = self._recognizer.save_shot(check, "AutoFarm drone suits mismatch", force=True)
                 self._log("%s 无人机配置复核不一致（目标 %s / 实际 %s）%s"
                           % (label, "、".join(want), "、".join(sorted(after_set)) or "空",
                              (" ｜ 截图：" + shot) if shot else ""))
                 return False
+            diag.trace_event("result", stage="drone_suits", label=label,
+                             ok=True, changed=True, want=want,
+                             actual=sorted(after_set))
             self._log("%s 无人机配置已切换：%s" % (label, "、".join(want)))
             return True
         finally:
@@ -482,9 +532,14 @@ class GameActionsMixin:
                 last = frame
                 conds, err = self._recognizer.read_statue_conditions(frame)
                 if conds is not None:
+                    diag.trace_event("read", stage="statue_conditions", ok=True,
+                                     conds=conds)
                     return conds, ""
                 if not self._sleep(0.3):
                     return None, "已中止"
+            fid = diag.trace_frame(last, "雕像条件区未读出")
+            diag.trace_event("read", stage="statue_conditions", ok=False,
+                             error=err or "ocr_fail", frame=fid)
             shot = self._recognizer.save_shot(last, "AutoFarm statue conditions miss", force=True)
             return None, ("%s%s" % (err or "条件区 OCR 失败",
                                     (" ｜ 截图：" + shot) if shot else ""))
@@ -498,6 +553,8 @@ class GameActionsMixin:
         if self._stop_flag.is_set() or self._round_invalid:
             return False
         if not self._ensure_main(log_prefix):
+            diag.trace_event("page", stage="stargazing_enter", ok=False,
+                             reason="not_main", tab=tab)
             return False
         self._af_click(STARGAZING_MENU_POS)
         if not self._sleep(0.35):
@@ -510,6 +567,7 @@ class GameActionsMixin:
             self._af_click(tab_pt, press_ms=40)
             if not self._sleep(0.35):
                 return False
+        diag.trace_event("page", stage="stargazing_enter", ok=True, tab=tab)
         return True
 
     def _stargazing_exit(self):
@@ -674,10 +732,20 @@ class GameActionsMixin:
         """Stars 页从当前屏按索引双向定位目标星卡（返回 (card, frame)）。"""
         want_idx = STAR_INDEX.get(star_name)
         if want_idx is None:
+            diag.trace_event("result", stage="locate_star", ok=False,
+                             star=star_name, reason="unknown_star")
             return None, None
         last = None
         prev_sig = None
         blank_recovery = 0
+        diag.trace_event("step", stage="locate_star", star=star_name,
+                         target_idx=want_idx)
+
+        def _miss(reason):
+            diag.trace_event("result", stage="locate_star", ok=False,
+                             star=star_name, reason=reason)
+            return None, last
+
         for _ in range(max_scrolls):
             if self._stop_flag.is_set() or self._round_invalid:
                 return None, last
@@ -704,7 +772,7 @@ class GameActionsMixin:
                 if not cards:
                     # 持续空白：按列表越界到底空白区反向滑回（最多 4 次）
                     if blank_recovery >= 4:
-                        return None, last
+                        return _miss("blank_exhausted")
                     blank_recovery += 1
                     if not self._af_star_scroll("up", 9999.0):
                         return None, last
@@ -713,10 +781,12 @@ class GameActionsMixin:
             blank_recovery = 0
             sig = tuple((c["name"], c["y_title"]) for c in cards)
             if prev_sig == sig:
-                return None, last
+                return _miss("list_stuck")
             prev_sig = sig
             target = next((c for c in cards if c["name"] == star_name), None)
             if target is not None and target.get("fully_visible"):
+                diag.trace_event("result", stage="locate_star", ok=True,
+                                 star=star_name, target_idx=want_idx)
                 return target, frame
             direction, content_px = plan_star_scroll(want_idx, cards)
             if direction is None:
@@ -732,19 +802,28 @@ class GameActionsMixin:
                     last = frame2
                     for c in self._recognizer.read_visible_star_cards(frame2) or []:
                         if c["name"] == star_name and c.get("fully_visible"):
+                            diag.trace_event("result", stage="locate_star", ok=True,
+                                             star=star_name, target_idx=want_idx,
+                                             retry=True)
                             return c, frame2
-                return None, last
+                return _miss("visible_index_miss")
             if not self._af_star_scroll(direction, content_px):
                 return None, last
-        return None, last
+        return _miss("max_scrolls")
 
     def _stargazing_follow_located_card(self, card: dict, star_name: str) -> bool:
         """已定位星卡：先判跟随按钮红/绿，仅红底点一次，绿底不再点。"""
         state = card.get("follow_state")
         if state == "green":
+            diag.trace_event("decision", stage="follow_star", ok=True,
+                             star=star_name, action="no_click",
+                             reason="already_following")
             self._log("AutoFarm %s 已在跟随中（绿底），不再点击跟随" % star_name)
             return True
         if state != "red":
+            diag.trace_event("decision", stage="follow_star", ok=False,
+                             star=star_name, action="no_click",
+                             reason="state_unknown", state=state)
             self._log("AutoFarm %s 跟随按钮状态未知（%s），不点击" % (star_name, state))
             return False
         self._af_click(card["follow_pos"], press_ms=40)
@@ -753,17 +832,26 @@ class GameActionsMixin:
         hit, frame = self._poll_frame(
             lambda f: self._recognizer.star_follow_state(f, y_title) == "green", 1.5)
         if not hit:
+            fid = diag.trace_frame(frame, "跟随按钮未变绿")
+            diag.trace_event("result", stage="follow_star", ok=False,
+                             star=star_name, reason="not_green", frame=fid)
             shot = self._recognizer.save_shot(frame, "AutoFarm follow star fail", force=True)
             self._log("AutoFarm 点击跟随 %s 后未复核到绿底%s"
                       % (star_name, (" ｜ 截图：" + shot) if shot else ""))
             return False
+        diag.trace_event("result", stage="follow_star", ok=True,
+                         star=star_name, action="clicked")
         self._log("AutoFarm 已跟随 %s" % star_name)
         return True
 
     def _stargazing_apply_wish(self, star_name: str, data: dict) -> str | None:
         """打开 Wish → 按最优列锁定（不点当前绿色激活列）→ 再点 Wish 图标关闭。"""
         rot, floor, neg = best_wish_rotation(star_name, data)
+        diag.trace_event("step", stage="wish", star=star_name,
+                         rotation=rot, floor=floor, neg=neg)
         if not rot:
+            diag.trace_event("result", stage="wish", ok=False, star=star_name,
+                             reason="no_rotation_data")
             self._log("AutoFarm Wish：数据表没有 %s 的轮换楼层，跳过" % star_name)
             return None
         frame = self._grab_checked(0.3)
@@ -773,6 +861,11 @@ class GameActionsMixin:
             hit, waited = self._poll_frame(
                 lambda f: self._recognizer.stargazing_wish_visible(f), 1.2)
             if not hit or waited is None:
+                fid = diag.trace_frame(waited if waited is not None else frame,
+                                       "Wish 入口持续不可见")
+                diag.trace_event("page", stage="wish", ok=False,
+                                 reason="entry_missing", star=star_name,
+                                 frame=fid)
                 shot = self._recognizer.save_shot(
                     waited if waited is not None else frame,
                     "AutoFarm wish entry missing", force=True)
@@ -789,11 +882,18 @@ class GameActionsMixin:
                 hit, frame = self._poll_frame(
                     lambda f: self._recognizer.wish_popup_open(f), 1.0)
             if not hit or frame is None:
+                fid = diag.trace_frame(frame, "Wish 弹窗未打开")
+                diag.trace_event("page", stage="wish", ok=False,
+                                 reason="popup_open_fail", star=star_name,
+                                 frame=fid)
                 self._log("AutoFarm Wish 弹窗未打开，跳过选列")
                 return None
         active = self._recognizer.wish_active_column(frame)
         locked = active == rot
         if locked:
+            diag.trace_event("decision", stage="wish", ok=True,
+                             star=star_name, action="already_locked",
+                             active=active, rotation=rot)
             self._log("AutoFarm Wish 已锁定且当前列=%s（%s 第 %d 层），不点列按钮"
                       % (active, star_name, floor))
         else:
@@ -802,9 +902,16 @@ class GameActionsMixin:
                 lambda f: self._recognizer.wish_active_column(f) == rot, 1.6)
             if hit:
                 locked = True
+                diag.trace_event("decision", stage="wish", ok=True,
+                                 star=star_name, action="set_column",
+                                 active=active, rotation=rot)
                 self._log("AutoFarm Wish 已锁定列 %s（%s 第 %d 层，负面标志 %d 个）"
                           % (rot, star_name, floor, neg))
             else:
+                fid = diag.trace_frame(after, "Wish 列未变绿")
+                diag.trace_event("result", stage="wish", ok=False,
+                                 star=star_name, reason="lock_not_verified",
+                                 rotation=rot, frame=fid)
                 shot = self._recognizer.save_shot(after, "AutoFarm wish lock fail", force=True)
                 self._log("AutoFarm Wish 点列 %s 未复核到绿底%s"
                           % (rot, (" ｜ 截图：" + shot) if shot else ""))
@@ -820,9 +927,15 @@ class GameActionsMixin:
     def _af_buy_located_star(self, card: dict, star_name: str, max_clicks: int = 50) -> int:
         """星卡已定位：购买按钮亮红时连续点击，每次点击等级 +1（无二次确认）。"""
         if card.get("buy_state") == "green":
+            diag.trace_event("decision", stage="buy_star", ok=False,
+                             star=star_name, action="no_buy",
+                             reason="already_maxed")
             self._log("AutoFarm %s 已满级（Maxed），不点击购买" % star_name)
             return 0
         if card.get("buy_state") != "red":
+            diag.trace_event("decision", stage="buy_star", ok=False,
+                             star=star_name, action="no_buy",
+                             reason="not_red", state=card.get("buy_state"))
             self._log("AutoFarm %s 购买按钮非亮红（%s），不点击" % (star_name, card.get("buy_state")))
             return 0
         bought = 0
@@ -841,6 +954,8 @@ class GameActionsMixin:
                         if c["name"] == star_name), None)
             if cur is None or cur.get("buy_state") != "red":
                 break
+        diag.trace_event("result", stage="buy_star", ok=True, star=star_name,
+                         bought=bought)
         self._log("AutoFarm 已升级 %s 共 %d 级（点击即 +1，无二次确认）" % (star_name, bought))
         return bought
 
@@ -875,10 +990,14 @@ class GameActionsMixin:
             hit, frame = self._poll_frame(
                 lambda f: self._recognizer.currencies_panel_open(f), 1.2)
         if not hit:
+            fid = diag.trace_frame(frame, "Currencies 弹窗未打开")
+            diag.trace_event("page", stage="currencies_open", ok=False,
+                             reason="open_failed", frame=fid)
             shot = self._recognizer.save_shot(frame, "AutoFarm currencies open fail", force=True)
             self._log("AutoFarm 顶栏矿车 Currencies 弹窗未打开%s"
                       % ((" ｜ 截图：" + shot) if shot else ""))
             return False
+        diag.trace_event("page", stage="currencies_open", ok=True)
         return True
 
     def _af_close_currencies(self):
@@ -907,9 +1026,13 @@ class GameActionsMixin:
         opened = False
         try:
             if not self._af_open_currencies():
+                diag.trace_event("result", stage="currencies_stars", ok=False,
+                                 reason="panel_open_failed")
                 return None, "Currencies 弹窗未打开"
             opened = True
             if not self._af_select_currencies_tab(5):
+                diag.trace_event("page", stage="currencies_tab", ok=False,
+                                 tab=5, reason="select_failed")
                 return None, "Currencies 页签 6 切换失败"
             rows = []
             for _ in range(3):
@@ -942,7 +1065,13 @@ class GameActionsMixin:
                 if not need_retry:
                     break
             if not rows:
+                diag.trace_event("read", stage="currencies_stars", ok=False,
+                                 reason="no_rows")
                 return None, "Stars 页 OCR 无数据"
+            diag.trace_event("read", stage="currencies_stars", ok=True,
+                             rows=len(rows), expected=len(STAR_NAMES),
+                             unlocked=sum(1 for r in rows
+                                          if r.get("value") is not None))
             return rows, ""
         finally:
             if opened and not self._stop_flag.is_set() and not self._round_invalid:
@@ -982,18 +1111,30 @@ class GameActionsMixin:
 
         try:
             if not self._af_open_currencies():
+                diag.trace_event("result", stage="currencies_lists", ok=False,
+                                 reason="panel_open_failed")
                 return None, None, "Currencies 弹窗未打开"
             opened = True
             if not self._af_select_currencies_tab(0):
+                diag.trace_event("page", stage="currencies_tab", ok=False,
+                                 tab=0, reason="select_failed")
                 return None, None, "Currencies 页签 1 切换失败"
             veins, verr = _read_checked(0, len(CURRENCIES_VEIN_NAMES), "Veins")
             if veins is None:
+                diag.trace_event("read", stage="currencies_lists", ok=False,
+                                 tab="veins", error=verr)
                 return None, None, "Veins 页 %s" % verr
             if not self._af_select_currencies_tab(5):
+                diag.trace_event("page", stage="currencies_tab", ok=False,
+                                 tab=5, reason="select_failed")
                 return None, None, "Currencies 页签 6 切换失败"
             stars, serr = _read_checked(5, len(STAR_NAMES), "Stars")
             if stars is None:
+                diag.trace_event("read", stage="currencies_lists", ok=False,
+                                 tab="stars", error=serr)
                 return None, None, "Stars 页 %s" % serr
+            diag.trace_event("read", stage="currencies_lists", ok=True,
+                             veins=len(veins), stars=len(stars))
             return veins, stars, ""
         finally:
             if opened and not self._stop_flag.is_set() and not self._round_invalid:
@@ -1003,7 +1144,10 @@ class GameActionsMixin:
 
     def _af_read_blackhole_requirements(self):
         """进 Stargazing → Black Hole 读三槽（读后回主界面）。"""
+        diag.trace_event("step", stage="blackhole_read")
         if not self._stargazing_enter("black_hole", "AutoFarm"):
+            diag.trace_event("result", stage="blackhole_read", ok=False,
+                             reason="enter_blackhole_failed")
             return None, "无法进入 Black Hole 页面"
         last = None
         try:
@@ -1014,9 +1158,17 @@ class GameActionsMixin:
                 last = frame
                 reqs, err = self._recognizer.read_black_hole_requirements(frame)
                 if reqs is not None:
+                    diag.trace_event("read", stage="blackhole_read", ok=True,
+                                     slots=reqs)
                     return reqs, ""
                 if not self._sleep(0.25):
+                    diag.trace_event("read", stage="blackhole_read", ok=False,
+                                     reason="stopped")
                     return None, "已中止"
+            fid = diag.trace_frame(last, "黑洞槽位未读出")
+            diag.trace_event("read", stage="blackhole_read", ok=False,
+                             reason="unreadable", error=err or "",
+                             frame=fid)
             shot = self._recognizer.save_shot(last, "AutoFarm blackhole unread", force=True)
             return None, ("%s%s" % (err or "黑洞槽位 OCR 失败",
                                     (" ｜ 截图：" + shot) if shot else ""))
@@ -1025,22 +1177,36 @@ class GameActionsMixin:
 
     def _stargazing_feed_black_hole(self) -> str:
         """三槽达标且 Feed 亮起时对 Feed 双连点一次（0.10 秒批内两击）。"""
+        diag.trace_event("step", stage="blackhole_feed")
         if not self._stargazing_enter("black_hole", "AutoFarm"):
+            diag.trace_event("result", stage="blackhole_feed", ok=False,
+                             reason="enter_blackhole_failed")
             return "error"
         try:
             frame = self._grab_checked(0.3)
             reqs, err = (self._recognizer.read_black_hole_requirements(frame)
                          if frame is not None else (None, "截不到图"))
             if reqs is None:
+                fid = diag.trace_frame(frame, "Feed 前复核失败")
+                diag.trace_event("read", stage="blackhole_feed", ok=False,
+                                 reason="requirements_unreadable", error=err,
+                                 frame=fid)
                 shot = self._recognizer.save_shot(frame, "AutoFarm feed unread", force=True)
                 self._log("AutoFarm 黑洞 Feed 前复核失败：%s%s"
                           % (err, (" ｜ 截图：" + shot) if shot else ""))
                 return "error"
             if not all(r["cur"] >= r["need"] for r in reqs):
+                diag.trace_event("decision", stage="blackhole_feed", ok=False,
+                                 action="no_feed", reason="shortage",
+                                 slots=reqs)
                 self._log("AutoFarm 黑洞三槽尚有缺口，不点 Feed")
                 return "not_ready"
             state = self._recognizer.black_hole_feed_state(frame)
             if state != "ready":
+                fid = diag.trace_frame(frame, "Feed 按钮未亮起")
+                diag.trace_event("decision", stage="blackhole_feed", ok=False,
+                                 action="skip", reason="feed_state",
+                                 state=state, frame=fid)
                 shot = self._recognizer.save_shot(frame, "AutoFarm feed state", force=True)
                 self._log("AutoFarm 黑洞三槽已达标，但 Feed 按钮状态=%s（未亮起/未实测），安全跳过不点击%s"
                           % (state, (" ｜ 截图：" + shot) if shot else ""))
@@ -1048,12 +1214,16 @@ class GameActionsMixin:
             if not self._tap_pair(STARGAZING_BLACK_HOLE_FEED_POS):
                 if self._stop_flag.is_set() or self._round_invalid:
                     return "aborted"
+                diag.trace_event("result", stage="blackhole_feed", ok=False,
+                                 reason="tap_failed")
                 shot = self._recognizer.save_shot(frame, "AutoFarm feed fail", force=True)
                 self._log("AutoFarm 黑洞 Feed 双连点下发失败%s"
                           % ((" ｜ 截图：" + shot) if shot else ""))
                 return "error"
             if not self._sleep(0.35):
                 return "aborted"
+            diag.trace_event("result", stage="blackhole_feed", ok=True,
+                             action="double_tap")
             self._log("AutoFarm 黑洞 Feed 已双连点一次（自动完成二次确认）")
             return "ok"
         finally:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 import time
 
+from ... import diag
 from ...config import EVENT_ITEM, EVENT_MODES
 from ...vision import EVENT_ENTRY_POS, find_event_points, load_event_templates, prepare_templates
 
@@ -48,6 +49,9 @@ class EventScriptMixin:
                 return False, None
             current = self._grab_checked(0.6)
             state = self._page_state_of(current) if current is not None else None
+            diag.trace_event("page", stage="event_entry", attempt=i + 1,
+                             ok=(state == "event"),
+                             page_state=state or "无画面")
             if state == "event":
                 if i:
                     self._log("%s 已进到活动战斗页" % name)
@@ -58,6 +62,8 @@ class EventScriptMixin:
                 after = self._grab_checked(0.2)
                 # 点 Fight 该出新一波（怪物/资源/飘字），一帧不动就是卡死的先兆
                 self._recovery.note_frozen(before_fp, self._device.fingerprint(after), "点 Fight")
+                diag.trace_event("decision", stage="event_fight", action="tap_fight",
+                                 attempt=i + 1)
                 return True, after
             if state == "main":
                 self._log("%s 在主界面，点 Event 入口" % name)
@@ -69,13 +75,21 @@ class EventScriptMixin:
                 after_state = (self._page_state_of(after)
                                if after is not None else None)
                 if hit:
+                    diag.trace_event("page", stage="event_entry", attempt=i + 1,
+                                     ok=True, page_state="event",
+                                     entered_from="main")
                     self._log("%s 已进到活动战斗页" % name)
                     before_fp = self._device.fingerprint(after)
                     self._click(fight[0], fight[1])
                     post = self._grab_checked(0.2)
                     self._recovery.note_frozen(before_fp,
                                       self._device.fingerprint(post), "点 Fight")
+                    diag.trace_event("decision", stage="event_fight",
+                                     action="tap_fight", attempt=i + 1)
                     return True, post
+                diag.trace_event("page", stage="event_entry", attempt=i + 1,
+                                 ok=False, page_state=after_state or "无画面",
+                                 reason="entry_failed")
                 if after_state == "main":
                     self._log("%s 点了 Event 入口但还停主界面，重试" % name)
                 elif after_state == "other":
@@ -92,6 +106,8 @@ class EventScriptMixin:
             # state is None：截不到图，稍等再看
             if not self._sleep(1.0):
                 return False, None
+        diag.trace_event("result", stage="event_entry", ok=False,
+                         reason="attempts_exhausted", attempts=rounds)
         self._log("%s 连试 %d 次没进到活动页，这一趟跳过" % (name, rounds))
         return False, None
 
@@ -140,6 +156,8 @@ class EventScriptMixin:
                 if miss >= 10:
                     miss = 0
                     enter = True
+                    diag.trace_event("decision", stage="event_filler",
+                                     action="reenter", reason="10_misses")
                     self._log("活动页连着没东西可捡，重新进一次")
             self._set_current(None, None)
             # 扫描间隔 5 秒（从上一趟开始算，扣掉扫描本身耗时；暂停期间不消耗）
@@ -173,6 +191,7 @@ class EventScriptMixin:
         self._set_current(EVENT_ITEM, "gap")
         self._cur_since = self._wait_log_at = time.monotonic()
         got = self._run_event(EVENT_ITEM, item, enter=True)
+        diag.trace_event("result", stage="event_gift", ok=True, picked=got)
         self._set_current(None, None)
         if self._stop_flag.is_set() or self._round_invalid:
             return True, got
@@ -212,6 +231,9 @@ class EventScriptMixin:
             else:
                 self._log("%s 缺少活动资源模板（templates\\event 里放 Bauble/Cookie/Gingerbread/"
                           "Sleigh Bell/Holly 及（G）版和 gift）" % name)
+            diag.trace_event("result", stage="event_scan", name=name,
+                             ok=False, reason="no_templates",
+                             gift_only=gift_only)
             return 0
         for tname, template in tpls.items():
             template.prepare(gift_scales
@@ -221,17 +243,29 @@ class EventScriptMixin:
         if enter:
             self._log("%s 正在确认活动页状态" % name)
             if not self._recovery.guard_foreground(name):
+                diag.trace_event("result", stage="event_scan", name=name,
+                                 ok=False, reason="foreground_lost",
+                                 gift_only=gift_only)
                 return 0
             ok, entry_frame = self._open_event_page(name, item)
             if not ok:
+                diag.trace_event("result", stage="event_scan", name=name,
+                                 ok=False, reason="enter_failed",
+                                 gift_only=gift_only)
                 return 0
 
         total = 0
         frame = (entry_frame if entry_frame is not None
                  else self._grab_checked(0))
+        points = []
         if frame is not None:
             points = find_event_points(frame, tpls, bands, threshold, scales, nms,
                                        gift_scales=gift_scales, ky=ky)
+            if enter or points:
+                diag.trace_event("read", stage="event_scan", name=name,
+                                 ok=True, points=len(points),
+                                 gift_only=gift_only,
+                                 gifts=sum(1 for p in points if p[2] == "gift"))
             for cx, cy, tname, score in points:
                 if self._stop_flag.is_set():
                     break
@@ -249,6 +283,10 @@ class EventScriptMixin:
                     self._note_gift()
                     self._log("%s 已拾取 (%d,%d) %s ｜ 截图：%s"
                               % (name, cx, cy, tname, shot or "未保存"))
+        if enter or points or total:
+            diag.trace_event("result", stage="event_scan", name=name,
+                             ok=True, picked=total, points=len(points),
+                             gift_only=gift_only)
         return total
 
     def _run_event_action(self, name, item, last_run, done):

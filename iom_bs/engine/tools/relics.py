@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import time
 
+from ... import diag
 from ...config import RELICS_AVG_DEFAULT, TOOL_RELICS
 from ...vision import (
     RELICS_AVG_TAP_POS, RELICS_BUY_200_POS, RELICS_ENTRY_POS, RELICS_MENU_POS,
@@ -65,6 +66,8 @@ class RelicsToolMixin:
         非停止状态下结束都先退回主界面，交回间隔调度继续；返回结束原因。
         """
         reason = self._relics_refresh_loop(deadline, pause_base, yield_fn)
+        diag.trace_event("result", stage="relics_gap", ok=(reason == "done"),
+                         reason=reason)
         labels = {"done": "达标", "disabled": "已停用",
                   "error": "失败", "yield": "进行中"}
         if reason in labels:
@@ -84,6 +87,7 @@ class RelicsToolMixin:
             if reason:
                 return reason
         _, denominator = self._relics_cfg()
+        diag.trace_event("step", stage="relics_open", denominator=denominator)
         self._log("relics刷新 已打开 Relics，目标 Your Average ≥ 1/%d" % denominator)
         rerolls = 0
         while True:
@@ -109,14 +113,23 @@ class RelicsToolMixin:
                     if reason:
                         return reason
             if value is None:
+                diag.trace_event("read", stage="relics_average", ok=False,
+                                 text=(text or "")[:60], denominator=denominator,
+                                 rerolls=rerolls)
                 return self._relics_fail(
                     "读取 Your Average 失败（连续 %d 次没认出 1/N，最后读到「%s」）"
                     % (RELICS_READ_TRIES, (text or "").strip() or "空"), frame)
+            diag.trace_event("read", stage="relics_average", ok=True,
+                             value=round(float(value), 3),
+                             denominator=denominator, rerolls=rerolls)
             # 2) 关掉 Summary 回到 Relics 页
             reason = self._relics_tap(RELICS_SUMMARY_CLOSE_POS)
             if reason:
                 return reason
             if value <= denominator:
+                diag.trace_event("result", stage="relics", ok=True,
+                                 action="done", value=round(float(value), 3),
+                                 denominator=denominator, rerolls=rerolls)
                 self._log("relics刷新 已达标：Your Average 1/%s ≥ 1/%d，开关已自动关闭"
                           % (value, denominator))
                 self._notify_tool_off()
@@ -178,21 +191,30 @@ class RelicsToolMixin:
 
     def _relics_reroll_once(self, index):
         """Reroll → 200 钻双连点 → 等 Open All 亮起 → 点击确认开箱启动（没生效补点）→ 等变暗。"""
+        diag.trace_event("step", stage="relics_reroll", index=index)
         reason = self._relics_tap(RELICS_REROLL_POS)
         if reason:
             return reason
         if not self._tap_pair(RELICS_BUY_200_POS):
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
+            diag.trace_event("result", stage="relics_reroll", ok=False,
+                             index=index, reason="buy200_tap_failed")
             return self._relics_fail("200 钻确认按钮 %s 双连点下发失败" % (RELICS_BUY_200_POS,))
         hit, baseline = self._poll_frame(
             self._recognizer.relics_openall_ready, RELICS_OPENALL_READY_TIMEOUT)
         if not hit:
             if self._stop_flag.is_set() or self._round_invalid:
                 return "aborted"
+            fid = diag.trace_frame(baseline, "Open All 未亮起")
+            diag.trace_event("page", stage="relics_openall_ready", ok=False,
+                             index=index, timeout=RELICS_OPENALL_READY_TIMEOUT,
+                             frame=fid)
             return self._relics_fail(
                 "第 %d 次 reroll 重置后 %.1f 秒内 Open All 未亮起"
                 % (index, RELICS_OPENALL_READY_TIMEOUT), baseline)
+        diag.trace_event("page", stage="relics_openall_ready", ok=True,
+                         index=index)
         started = time.monotonic()
         pause_base = self._paused_total_seconds()
         reason = self._relics_openall_until_started(index, baseline)
@@ -203,6 +225,9 @@ class RelicsToolMixin:
     def _relics_openall_until_started(self, index, baseline):
         """点 Open All 并确认右侧词条数值区有变化；没变化按被吞补点，多次仍无变化判失败。"""
         frame = baseline
+        diag.trace_event("step", stage="relics_openall", index=index,
+                         attempts=RELICS_OPENALL_TAP_ATTEMPTS)
+        diag.trace_frame(baseline, "Open All 前列表基线")
         for attempt in range(1, RELICS_OPENALL_TAP_ATTEMPTS + 1):
             reason = self._relics_tap(RELICS_OPEN_ALL_POS)
             if reason:
@@ -217,6 +242,9 @@ class RelicsToolMixin:
                 if frame is not None and (
                         self._recognizer.relics_openall_done(frame)
                         or self._recognizer.relics_list_changed(baseline, frame)):
+                    diag.trace_event("decision", stage="relics_openall", ok=True,
+                                     index=index, attempts=attempt,
+                                     reason="list_changed_or_done")
                     if attempt > 1:
                         self._log("relics刷新 第 %d 次 reroll Open All 第 %d 次点击后生效"
                                   % (index, attempt))
@@ -227,6 +255,10 @@ class RelicsToolMixin:
                     break
                 if not self._sleep(0.15):
                     return "aborted"
+        fid = diag.trace_frame(frame, "Open All 多次点击无变化")
+        diag.trace_event("result", stage="relics_openall", ok=False,
+                         index=index, reason="no_list_change",
+                         attempts=RELICS_OPENALL_TAP_ATTEMPTS, frame=fid)
         return self._relics_fail(
             "第 %d 次 reroll 点 Open All %d 次列表均无变化"
             % (index, RELICS_OPENALL_TAP_ATTEMPTS), frame)
@@ -242,15 +274,26 @@ class RelicsToolMixin:
             if frame is not None and self._recognizer.relics_openall_done(frame):
                 elapsed = (time.monotonic() - started
                            - (self._paused_total_seconds() - pause_base))
+                diag.trace_event("result", stage="relics_openall", ok=True,
+                                 index=index,
+                                 elapsed=round(max(0.0, elapsed), 1))
                 self._log("relics刷新 第 %d 次 reroll 开箱完成（%.1f 秒）"
                           % (index, max(0.0, elapsed)))
                 return "ok"
             if not self._relics_cfg()[0] and not disabled_noted:
+                diag.trace_event("decision", stage="relics_openall",
+                                 action="wait_current_open", index=index,
+                                 reason="disabled_during_open")
                 self._log("relics刷新 第 %d 次 reroll 开箱中已停用，等开箱完成后退出" % index)
                 disabled_noted = True
             elapsed = (time.monotonic() - started
                        - (self._paused_total_seconds() - pause_base))
             if elapsed >= RELICS_OPENALL_TIMEOUT:
+                fid = diag.trace_frame(frame, "Open All 开箱超时")
+                diag.trace_event("result", stage="relics_openall", ok=False,
+                                 index=index, reason="timeout",
+                                 elapsed=round(elapsed, 1),
+                                 timeout=RELICS_OPENALL_TIMEOUT, frame=fid)
                 return self._relics_fail(
                     "第 %d 次 reroll 开箱超时（%.0f 秒 Open All 仍没变暗）"
                     % (index, RELICS_OPENALL_TIMEOUT), frame)
@@ -259,6 +302,8 @@ class RelicsToolMixin:
 
     def _relics_fail(self, detail, frame=None):
         """出错收尾：强制存截图 + 写日志 + 自动关开关；返回 error。"""
+        diag.trace_event("result", stage="relics", ok=False,
+                         reason=str(detail)[:160])
         shot = None
         if frame is not None and getattr(frame, "size", 0):
             shot = self._recognizer.save_shot(frame, "relics fail", force=True)
