@@ -892,6 +892,33 @@ class CardRecognizer(RecognizerBase):
             if category:
                 candidates.append((category, float(y_base)))
                 last_y = y
+        if not candidates:
+            # 详情面板阴影会压暗标题条边框色，主扫描漏检时改用填充色连续行兜底；
+            # 仍按分类名 OCR 校验，避免把面板等同色区域认成标题条。
+            runs = []
+            run_start = None
+            for y in range(y0, y1):
+                if fill_row[y] >= CARD_COMBINE_HEADER_MIN_FILL:
+                    if run_start is None:
+                        run_start = y
+                elif run_start is not None:
+                    runs.append((run_start, y))
+                    run_start = None
+            if run_start is not None:
+                runs.append((run_start, y1))
+            min_h = max(8, int(round(30 * sy)))
+            max_h = max(min_h + 1, int(round(70 * sy)))
+            edge_off = max(1, int(round(2 * sy)))
+            bx1, by1, bx2, by2 = CARD_COMBINE_HEADER_OCR_BOX
+            for start, end in runs:
+                if not (min_h <= end - start <= max_h):
+                    continue
+                y_base = max(0.0, (start - edge_off) / sy)
+                box = (bx1, y_base + by1, bx2, y_base + by2)
+                text = self._card_ocr_box(frame, box, (2,))
+                category = match_category_name(text)
+                if category:
+                    candidates.append((category, float(y_base)))
         return candidates
 
     def card_float_candidates(self, frames, slots):

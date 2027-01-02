@@ -53,7 +53,7 @@ def is_prompt_shot_name(filename: str) -> bool:
     """只把 Card 提示框截图算作右栏候选；按业务前缀排除共用目录里的其他截图。"""
     rest = SHOT_STAMP_PREFIX_RE.sub("", os.path.basename(filename or ""), count=1)
     low = rest.lower()
-    if low.endswith("_draw.jpg") or re.search(r"_t\d+\.jpg$", low):
+    if low.endswith("_draw.jpg") or re.search(r"_[tr]\d+\.jpg$", low):
         return False
     return not low.startswith(NON_PROMPT_SHOT_PREFIXES)
 

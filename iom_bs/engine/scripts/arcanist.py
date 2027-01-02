@@ -8,6 +8,8 @@ from ... import diag
 from ...vision import ARCANIST_AWAY_DISMISS_POS, ARCANIST_AWAY_POPUP_TIMEOUT, ARCANIST_AWAY_POPUP_TRIES, ARCANIST_ENTRY_POS, ARCANIST_ESSENCE_TAB_POS, ARCANIST_LEFT_POS, ARCANIST_MENU_POS, ARCANIST_RIGHT_POS, ARCANIST_SATCHEL_POS, ESSENCE_BATTLE_POLL, ESSENCE_BATTLE_WAIT_RATIO, ESSENCE_BATTLE_WAIT_TIMEOUT, ESSENCE_NAMES
 
 _NAV_TRIES = 2
+_ESSENCE_TAB_TRIES = 3
+_ESSENCE_TAB_TIMEOUT = 2.5
 _MENU_TIMEOUT = 1.2
 _PAGE_TIMEOUT = 1.5
 _SATCHEL_TIMEOUT = 1.5
@@ -187,6 +189,8 @@ class ArcanistScriptMixin:
             "satchel_orange": last_info.get("satchel_orange"),
             "satchel_red": last_info.get("satchel_red"),
         }
+        diag.trace_event("result", success=False, action="enter_fail",
+                         attempts=_NAV_TRIES, page_state=last_state)
         shot = self._recognizer.save_shot(
             last_frame, "Arcanist nav fail", force=True, detail=detail)
         self._log("%s 进入 Arcanist 连续 %d 次失败（当前 %s），本次跳过 ｜ 截图：%s"
@@ -225,6 +229,8 @@ class ArcanistScriptMixin:
             "satchel_orange": last_info.get("satchel_orange"),
             "satchel_red": last_info.get("satchel_red"),
         }
+        diag.trace_event("result", success=False, action="satchel_open_fail",
+                         attempts=_NAV_TRIES)
         shot = self._recognizer.save_shot(
             last_frame, "Arcanist satchel open fail", force=True, detail=detail)
         self._log("%s Satchel 弹层连续 %d 次未打开（Satchel 按钮红占比 %.2f），本次跳过 ｜ 截图：%s"
@@ -262,6 +268,8 @@ class ArcanistScriptMixin:
             "satchel_orange": last_info.get("satchel_orange"),
             "satchel_red": last_info.get("satchel_red"),
         }
+        diag.trace_event("result", success=False, action="satchel_close_fail",
+                         attempts=_NAV_TRIES)
         shot = self._recognizer.save_shot(
             last_frame, "Arcanist satchel close fail", force=True, detail=detail)
         self._log("%s Satchel 弹层连续 %d 次未收起，本次跳过 ｜ 截图：%s"
@@ -305,6 +313,7 @@ class ArcanistScriptMixin:
                 "satchel_red": info.get("satchel_red"),
                 "satchel_open": info.get("satchel_open"),
             }
+            diag.trace_event("result", success=False, action="satchel_empty")
             shot = self._recognizer.save_shot(
                 frame, "Arcanist satchel fail", force=True, detail=detail)
             self._log("%s 未读到 Satchel 里的已解锁 Essence，本次跳过 ｜ 截图：%s"
@@ -336,6 +345,8 @@ class ArcanistScriptMixin:
                 "satchel_red": info.get("satchel_red"),
                 "satchel_open": info.get("satchel_open"),
             }
+            diag.trace_event("result", success=False, action="satchel_unread",
+                             unread=unread)
             shot = self._recognizer.save_shot(
                 frame, "Arcanist satchel unread", force=True, detail=detail)
             self._log("%s 读数失败：%s；本次不调整，直接返回 ｜ 截图：%s"
@@ -350,36 +361,59 @@ class ArcanistScriptMixin:
         target_name = (ESSENCE_NAMES[best_idx]
                        if best_idx < len(ESSENCE_NAMES) else str(best_idx))
 
-        # 收起 Satchel，切到 Essence 子页
+        # 收起 Satchel，切到 Essence 子页（保持零等待：点后立即校验，失败再重按重试）
         self._state_update(step_index=3, step_label="切到 Essence 子页")
         if not self._arcanist_close_satchel(name):
+            diag.trace_event("result", success=False, action="satchel_close_fail")
             self._back_to_main(quiet=True)
             return False
-        if not self._arcanist_click(ARCANIST_ESSENCE_TAB_POS):
-            return False
-        if not self._recovery.guard_foreground(name):
-            return False
-        if not self._arcanist_dismiss_away_popup(name):
-            self._back_to_main(quiet=True)
-            return False
+
         def _current_icon(frame):
             idx, text = self._recognizer.read_essence_current(frame)
             return (idx, text) if idx is not None else None
 
-        got, frame = self._poll_frame(_current_icon, 2.5)
-        if got is not None:
-            cur_idx, cur_text = got
-        else:
+        cur_idx, cur_text = None, ""
+        last_frame = None
+        tab_attempts = 0
+        for attempt in range(1, _ESSENCE_TAB_TRIES + 1):
+            tab_attempts = attempt
+            diag.trace_event("step", stage="essence_tab", attempt=attempt)
+            if not self._arcanist_click(ARCANIST_ESSENCE_TAB_POS):
+                diag.trace_event("result", success=False, action="essence_tab_fail",
+                                 reason="click_failed", attempts=attempt)
+                return False
+            if not self._recovery.guard_foreground(name):
+                diag.trace_event("result", success=False, action="essence_tab_fail",
+                                 reason="foreground_lost", attempts=attempt)
+                return False
+            if not self._arcanist_dismiss_away_popup(name):
+                diag.trace_event("result", success=False, action="essence_tab_fail",
+                                 reason="away_popup", attempts=attempt)
+                self._back_to_main(quiet=True)
+                return False
+            got, frame = self._poll_frame(_current_icon, _ESSENCE_TAB_TIMEOUT)
+            if frame is not None:
+                last_frame = frame
+            if got is not None:
+                cur_idx, cur_text = got
+                diag.trace_event("read", stage="current_icon", idx=cur_idx,
+                                 text=cur_text or "", attempt=attempt)
+                break
             cur_idx, cur_text = None, ""
             if frame is not None:
                 cur_idx, cur_text = self._recognizer.read_essence_current(frame)
-        diag.trace_event("read", stage="current_icon", idx=cur_idx,
-                         text=cur_text or "")
+            diag.trace_event("read", stage="current_icon", idx=cur_idx,
+                             text=cur_text or "", attempt=attempt)
+            if attempt < _ESSENCE_TAB_TRIES:
+                diag.trace_event("retry", stage="essence_tab", attempt=attempt,
+                                 reason="icon_unread", text=cur_text or "")
         if cur_idx is None:
+            frame = last_frame
             info = self._recognizer.arcanist_page_info(frame)
             detail = {
-                "stage": "读取 Essence 子页当前种类图标",
+                "stage": "切换到 Essence 子页并读取当前种类图标",
                 "expected_page": "arcanist",
+                "attempts": tab_attempts,
                 "page_state": (self._page_state_of(frame)
                                if frame is not None else "无画面"),
                 "raw": cur_text or "",
@@ -387,10 +421,14 @@ class ArcanistScriptMixin:
                 "satchel_orange": info.get("satchel_orange"),
                 "satchel_red": info.get("satchel_red"),
             }
+            diag.trace_event("result", success=False, action="essence_tab_fail",
+                             reason="icon_unread", attempts=tab_attempts,
+                             text=cur_text or "",
+                             page_state=detail["page_state"])
             shot = self._recognizer.save_shot(
                 frame, "Arcanist icon fail", force=True, detail=detail)
-            self._log("%s 左上图标识别失败（%s），本次不调整 ｜ 截图：%s"
-                      % (name, cur_text or "空", shot or "（未保存）"))
+            self._log("%s 点 Essence 子页 %d 次仍读不到当前种类图标（%s），本次不调整 ｜ 截图：%s"
+                      % (name, tab_attempts, cur_text or "空", shot or "（未保存）"))
             self._back_to_main(quiet=True)
             return False
         cur_name = (ESSENCE_NAMES[cur_idx]
@@ -443,6 +481,10 @@ class ArcanistScriptMixin:
                     "satchel_orange": info.get("satchel_orange"),
                     "satchel_red": info.get("satchel_red"),
                 }
+                diag.trace_event("result", success=False, action="switch_icon_fail",
+                                 reason="icon_unread", attempts=attempts,
+                                 direction=dir_name, current_before=before,
+                                 target=target_name, text=cur_text or "")
                 shot = self._recognizer.save_shot(
                     frame, "Arcanist icon fail", force=True, detail=detail)
                 self._log("%s 第 %d 次点%s切换后左上图标识别失败（%s），停止切换 ｜ 截图：%s"
@@ -459,10 +501,15 @@ class ArcanistScriptMixin:
                       % (name, attempts, dir_name, got_name))
             if ((best_idx > before and cur_idx > best_idx)
                     or (best_idx < before and cur_idx < best_idx)):
+                diag.trace_event("result", success=False, action="switch_overshoot",
+                                 attempts=attempts, direction=dir_name,
+                                 current=cur_idx, before=before, target=target_name)
                 self._log("%s 切换越过了目标 %s，停止" % (name, target_name))
                 self._back_to_main(quiet=True)
                 return False
         if cur_idx != best_idx:
+            diag.trace_event("result", success=False, action="switch_exhausted",
+                             attempts=attempts, current=cur_idx, target=best_idx)
             self._log("%s 切换 %d 次后仍未到 %s，本次不调整"
                       % (name, attempts, target_name))
             self._back_to_main(quiet=True)

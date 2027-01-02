@@ -31,7 +31,7 @@ CARD_CLICK_Y = 1010                      # 固定点击点：最上面提示框�
 CARD_OCR_REGION = (0, 780, 560, 1040)  # 基准 1080×1920：x, y, w, h
 CARD_READ_TRIES = 3                      # 同一提示框最多重读几次（每次重截一帧）
 CARD_READ_WAIT = 0.35                    # 重读前等新帧的时间（秒）
-CARD_SHOT_MAX_FILES = 2000               # 识别截图最多留这么多组（jpg+json+可选 _draw.jpg/_tNN.jpg 算一组），超出从最旧组删
+CARD_SHOT_MAX_FILES = 2000               # 识别截图最多留这么多组（jpg+json+可选 _draw.jpg/_tNN.jpg/_rNN.jpg 算一组），超出从最旧组删
 CARD_TEXT_LEFT = 30                      # 提示框文字左边界（基准 1080×1920），防止块 bbox 切掉句首
 CARD_TEXT_RIGHT = 480                    # 提示框文字右边界（基准 1080×1920），防止块 bbox 切掉后半句
 CARD_TOP_BAND = (880, 1140)              # 最上面提示框文字的 y 范围（基准 1080×1920），挡下方 UI 噪声
@@ -60,14 +60,14 @@ LOOTBUG_DEFAULT_DRIFT_THRESHOLD = 150
 
 
 def _shot_group_stem(path: str) -> str:
-    """同组归组：x.jpg / x.json / x_draw.jpg / x_t01.jpg 同属一组，返回主图基名。"""
+    """同组归组：x.jpg / x.json / x_draw.jpg / x_t01.jpg / x_r01.jpg 同属一组，返回主图基名。"""
     low = path.lower()
     if low.endswith("_draw.jpg"):
         return path[:-9]
     base, ext = os.path.splitext(path)
     if ext.lower() in (".jpg", ".jpeg", ".png", ".json"):
         if ext.lower() in (".jpg", ".jpeg", ".png"):
-            base = re.sub(r"_t\d+$", "", base)
+            base = re.sub(r"_[tr]\d+$", "", base)
         return base
     return path
 

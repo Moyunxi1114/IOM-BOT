@@ -52,6 +52,7 @@ class Recovery:
         device = self._device
         frame = device.grab()
         if frame is not None:
+            diag.trace_ring(frame)
             if self._shot_fail:
                 self._io.log("截屏已恢复")
             self._shot_fail = 0

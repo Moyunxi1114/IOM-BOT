@@ -7,7 +7,7 @@
 - 异常/失败时 save_shot(force=True) 自动把当前 trace 和关键帧并入现场：
   logs\\card-shots\\YYYY-MM-DD\\<HHMMSS>_<seq>_<slug>.jpg
   + 同名 .json（detail/state/trace + 兼容 actions/recent_logs）
-  + 有 marks 时同名 _draw.jpg + 关键帧 <stem>_tNN.jpg；
+  + 有 marks 时同名 _draw.jpg + 关键帧 <stem>_tNN.jpg + 异常前环形画面 <stem>_rNN.jpg；
   截不到图时只写 JSON（write_bare_scene）。
 - 动作环形缓存由 device.py 记录（最近 40 条），日志最近 60 行取 LogBus 独立缓存。
 """
@@ -29,6 +29,10 @@ LOG_RECENT_MAX = 60
 TRACE_EVENT_MAX = 500
 TRACE_FRAME_MAX = 8
 TRACE_JPEG_QUALITY = 78
+TRACE_RING_MAX = 20
+TRACE_RING_INTERVAL = 0.25
+TRACE_RING_WIDTH = 540
+TRACE_RING_QUALITY = 60
 _TRACE_ABORT_TTL = 10.0
 _RUN_LOG_RE = re.compile(r"^run-\d{8}\.log$")
 _BASE_W, _BASE_H = 1080.0, 1920.0
@@ -143,6 +147,8 @@ def begin_trace(module, **meta) -> object:
         "events_total": 0,
         "frames": deque(maxlen=TRACE_FRAME_MAX),
         "frame_seq": 0,
+        "ring": deque(maxlen=TRACE_RING_MAX),
+        "ring_last": 0.0,
     }
     with _lock:
         _last_aborted = None
@@ -234,11 +240,54 @@ def trace_frame(frame, note="") -> str:
         return ""
 
 
+def trace_ring(frame) -> None:
+    """把当前轮询画面缩略成 JPEG 放入内存环形缓冲，供异常现场回放前后过程。"""
+    if frame is None or getattr(frame, "size", 0) == 0:
+        return
+    try:
+        with _lock:
+            if not _traces:
+                return
+            tr = _traces[-1]["tr"]
+            now = time.monotonic()
+            if now - tr["ring_last"] < TRACE_RING_INTERVAL:
+                return
+            tr["ring_last"] = now
+    except Exception:
+        return
+    try:
+        import cv2
+        h, w = frame.shape[:2]
+        if w > TRACE_RING_WIDTH:
+            nh = max(1, int(round(h * TRACE_RING_WIDTH / float(w))))
+            small = cv2.resize(frame, (TRACE_RING_WIDTH, nh),
+                               interpolation=cv2.INTER_AREA)
+        else:
+            small = frame
+        ok, buf = cv2.imencode(".jpg", small,
+                               [cv2.IMWRITE_JPEG_QUALITY, TRACE_RING_QUALITY])
+        if not ok:
+            return
+        data = buf.tobytes()
+    except Exception:
+        return
+    try:
+        with _lock:
+            if not _traces:
+                return
+            _traces[-1]["tr"]["ring"].append({
+                "t": _clock_ms(),
+                "data": data,
+            })
+    except Exception:
+        pass
+
+
 def trace_snapshot(write_dir=None, stem="", day="") -> dict | None:
     """复制当前 trace（或刚异常结束的 trace）供现场 JSON 使用。
 
-    传入 write_dir/stem/day 时把内存里的关键帧写成 `<stem>_tNN.jpg`，
-    帧信息里带相对路径 `日期/文件名`；无 trace 返回 None。
+    传入 write_dir/stem/day 时把内存里的关键帧写成 `<stem>_tNN.jpg`、
+    环形画面写成 `<stem>_rNN.jpg`，帧信息里带相对路径 `日期/文件名`；无 trace 返回 None。
     """
     with _lock:
         tr = _trace_active_locked()
@@ -247,6 +296,7 @@ def trace_snapshot(write_dir=None, stem="", day="") -> dict | None:
         events = [dict(ev) for ev in tr["events"]]
         total = int(tr["events_total"])
         raw_frames = [dict(fr) for fr in tr["frames"]]
+        raw_ring = [dict(fr) for fr in tr["ring"]]
         out = {
             "module": tr["module"],
             "started": tr["started"],
@@ -257,6 +307,7 @@ def trace_snapshot(write_dir=None, stem="", day="") -> dict | None:
             "events_dropped": max(0, total - len(events)),
             "events": events,
             "frames": [],
+            "ring_frames": [],
         }
     for fr in raw_frames:
         entry = {"id": fr["id"], "t": fr["t"], "note": fr["note"]}
@@ -271,6 +322,20 @@ def trace_snapshot(write_dir=None, stem="", day="") -> dict | None:
             except Exception:
                 pass
         out["frames"].append(entry)
+    for idx, fr in enumerate(raw_ring, 1):
+        rid = "r%02d" % idx
+        entry = {"id": rid, "t": fr["t"]}
+        data = fr.get("data")
+        if write_dir and stem and data:
+            try:
+                fn = "%s_%s.jpg" % (stem, rid)
+                os.makedirs(write_dir, exist_ok=True)
+                with open(os.path.join(write_dir, fn), "wb") as fp:
+                    fp.write(data)
+                entry["file"] = ("%s/%s" % (day, fn)) if day else fn
+            except Exception:
+                pass
+        out["ring_frames"].append(entry)
     return out
 
 
