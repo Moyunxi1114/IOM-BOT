@@ -1143,7 +1143,7 @@ class Engine(
             self._log("空档结束，本次活动共拾取 %d 个" % event_total)
         if gap_note and not self._stop_flag.is_set() and not self._round_invalid:
             self._log(gap_note)
-        self._recognizer.flush_font_fix_summary("本空档")
+        self._recognizer.flush_font_ocr_summary("本空档")
         if not self._stop_flag.is_set() and not self._round_invalid:
             self._back_to_main(quiet=True)
         return not self._stop_flag.is_set()
@@ -1478,7 +1478,7 @@ class Engine(
                 - (self._paused_total_seconds() - self._round_pause_base))
         self._log(round_summary_text(state.rounds, completed, total,
                                      skips, hits, gifts, used))
-        self._recognizer.flush_font_fix_summary("本轮")
+        self._recognizer.flush_font_ocr_summary("本轮")
         # 每轮现读：执行间隔运行中修改也会生效；间隔脚本按当前分支配置动态调度
         gap_secs = self._gap_seconds_now()
         if gap_secs > 0:

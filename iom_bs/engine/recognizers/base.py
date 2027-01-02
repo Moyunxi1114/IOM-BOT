@@ -99,6 +99,7 @@ class RecognizerBase:
         self._templates = {}
         self._essence_icons = {}
         self._font_fix_count = 0
+        self._font_fallback_count = 0
 
     def configure(self, *, card_shot, shot_dir, keep_days, templates,
                   essence_icons=None):
@@ -177,12 +178,16 @@ class RecognizerBase:
                        % (check.font, check.font_score, check.font_text))
         return check.text if check.action in ("font_fix", "font_fill") else text
 
-    def flush_font_fix_summary(self, scope="本轮"):
-        """输出并清零累计的字模改字次数；没有改字时不写日志。"""
-        count = int(self._font_fix_count)
+    def flush_font_ocr_summary(self, scope="本轮"):
+        """输出并清零累计的字模改字/兜底次数；无对应计数时不写日志。"""
+        fix_count = int(self._font_fix_count)
+        fallback_count = int(self._font_fallback_count)
         self._font_fix_count = 0
-        if count > 0:
-            self._io.log("字模改字汇总：%s %d 处" % (scope, count))
+        self._font_fallback_count = 0
+        if fix_count > 0:
+            self._io.log("字模改字汇总：%s %d 处" % (scope, fix_count))
+        if fallback_count > 0:
+            self._io.log("字模兜底汇总：%s %d 处" % (scope, fallback_count))
 
     def _rapid_ocr_lines(self, img, resize=1):
         """RapidOCR 识别一张图，返回 [(x0, y0, x1, y1, text)]。

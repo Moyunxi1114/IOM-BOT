@@ -111,14 +111,7 @@ class DroneRecognizer(RecognizerBase):
                              % (ocr_value, glyph_value, diag.shot_suffix(shot)))
             return ocr_value
         if glyph_value is not None:
-            mark = [{"rect": [round(x0 / sx), round(y0 / sy),
-                              round((x1 - x0) / sx), round((y1 - y0) / sy)],
-                     "label": "counter"}]
-            shot = self.save_shot(
-                frame, "Lootbug counter ocr fallback", force=True,
-                detail={"glyph": glyph_value}, marks=mark)
-            self._io.log("Lootbug 计数 OCR 未读出，回退字模：%d%s"
-                         % (glyph_value, diag.shot_suffix(shot)))
+            self._font_fallback_count += 1
             return glyph_value
         return None
 

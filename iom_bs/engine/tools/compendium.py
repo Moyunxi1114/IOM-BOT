@@ -1047,4 +1047,4 @@ class CompendiumToolMixin:
             self._log("卡牌图鉴实机核对结束（%s）：核对 %d 张，变化 %d 张，读数失败 %d 处，用时 %d 分 %.0f 秒"
                       % (result, ctx["checked"], len(ctx["changes"]),
                          ctx["errors"], int(dur // 60), dur % 60))
-        self._recognizer.flush_font_fix_summary("本次核对")
+        self._recognizer.flush_font_ocr_summary("本次核对")
