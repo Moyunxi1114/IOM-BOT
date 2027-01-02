@@ -862,6 +862,10 @@ ARCANIST_SATCHEL_POS = (950, 1695)
 ARCANIST_ESSENCE_TAB_POS = (168, 1680)
 ARCANIST_LEFT_POS = (820, 287)
 ARCANIST_RIGHT_POS = (920, 290)
+ARCANIST_AWAY_POPUP_BOX = (400, 560, 280, 72)   # x, y, w, h：While you were away 弹窗 Tap to dismiss 文本区
+ARCANIST_AWAY_DISMISS_POS = (540, 598)          # Tap to dismiss 文本中心
+ARCANIST_AWAY_POPUP_TIMEOUT = 0.8               # 等待弹窗出现/消失的单次轮询上限（秒）
+ARCANIST_AWAY_POPUP_TRIES = 2                   # 最多点按次数
 # 游戏内 Essence 轮播顺序（从左到右），识别/切换方向依赖此顺序，不能按文件名排序
 ESSENCE_NAMES = ("Soft", "Dense", "Jagged", "Necrotic", "Chromatic")
 ESSENCE_SATCHEL_CELLS = tuple((128 + 120 * i, 1334, 104, 64) for i in range(5))

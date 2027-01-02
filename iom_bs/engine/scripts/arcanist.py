@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from ...vision import ARCANIST_ENTRY_POS, ARCANIST_ESSENCE_TAB_POS, ARCANIST_LEFT_POS, ARCANIST_MENU_POS, ARCANIST_RIGHT_POS, ARCANIST_SATCHEL_POS, ESSENCE_BATTLE_POLL, ESSENCE_BATTLE_WAIT_RATIO, ESSENCE_BATTLE_WAIT_TIMEOUT, ESSENCE_NAMES
+from ...vision import ARCANIST_AWAY_DISMISS_POS, ARCANIST_AWAY_POPUP_TIMEOUT, ARCANIST_AWAY_POPUP_TRIES, ARCANIST_ENTRY_POS, ARCANIST_ESSENCE_TAB_POS, ARCANIST_LEFT_POS, ARCANIST_MENU_POS, ARCANIST_RIGHT_POS, ARCANIST_SATCHEL_POS, ESSENCE_BATTLE_POLL, ESSENCE_BATTLE_WAIT_RATIO, ESSENCE_BATTLE_WAIT_TIMEOUT, ESSENCE_NAMES
 
 
 class ArcanistScriptMixin:
@@ -65,6 +65,32 @@ class ArcanistScriptMixin:
         self._back_to_main(quiet=True)
         return False
 
+    def _arcanist_dismiss_away_popup(self, name):
+        """进入 Arcanist 页后点掉 `While you were away` 挂机收益弹窗，避免遮挡后续读数。"""
+        def _popup(frame):
+            return True if (frame is not None
+                            and self._recognizer.arcanist_away_popup_visible(frame)) else None
+
+        def _gone(frame):
+            return True if (frame is not None
+                            and not self._recognizer.arcanist_away_popup_visible(frame)) else None
+
+        for _ in range(ARCANIST_AWAY_POPUP_TRIES):
+            got, _ = self._poll_frame(_popup, ARCANIST_AWAY_POPUP_TIMEOUT)
+            if got is None:
+                return True
+            if not self._arcanist_click(ARCANIST_AWAY_DISMISS_POS):
+                return False
+            if not self._recovery.guard_foreground(name):
+                return False
+            gone, _ = self._poll_frame(_gone, ARCANIST_AWAY_POPUP_TIMEOUT)
+            if gone is not None:
+                self._log("%s 已点掉挂机收益弹窗（While you were away）" % name)
+                return True
+        self._log("%s 挂机收益弹窗（While you were away）点按 %d 次仍未消失，本次跳过"
+                  % (name, ARCANIST_AWAY_POPUP_TRIES))
+        return False
+
     def _run_arcanist_essence(self, name, item):
         """Arcanist 脚本：读 Satchel Essence 数量 → 切到最少的一种并复核 → 回主界面。"""
         self._note_gap("Arcanist", "本次跳过")
@@ -78,6 +104,9 @@ class ArcanistScriptMixin:
         if not self._arcanist_click(ARCANIST_ENTRY_POS):
             return False
         if not self._recovery.guard_foreground(name):
+            return False
+        if not self._arcanist_dismiss_away_popup(name):
+            self._back_to_main(quiet=True)
             return False
         if not self._arcanist_click(ARCANIST_SATCHEL_POS):
             return False
@@ -128,6 +157,9 @@ class ArcanistScriptMixin:
         if not self._arcanist_click(ARCANIST_ESSENCE_TAB_POS):
             return False
         if not self._recovery.guard_foreground(name):
+            return False
+        if not self._arcanist_dismiss_away_popup(name):
+            self._back_to_main(quiet=True)
             return False
         def _current_icon(frame):
             idx, text = self._recognizer.read_essence_current(frame)

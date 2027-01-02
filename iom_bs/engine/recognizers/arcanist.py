@@ -8,7 +8,8 @@ import re
 import cv2
 
 from ...vision import (
-    ESSENCE_NAMES, ESSENCE_SATCHEL_CELLS, crop_region, template_at_scale,
+    ARCANIST_AWAY_POPUP_BOX, ESSENCE_NAMES, ESSENCE_SATCHEL_CELLS,
+    crop_region, template_at_scale,
 )
 from .base import (
     RecognizerBase, ESSENCE_BATTLE_REGION, ESSENCE_BATTLE_SCALES,
@@ -130,6 +131,23 @@ class ArcanistRecognizer(RecognizerBase):
             return icon_idx, "%s（%.2f）" % (top_key, top_score)
         detail = "图标最高 %s %.2f，第二名 %.2f" % (top_key or "无", top_score, second)
         return None, detail
+
+    def arcanist_away_popup_visible(self, frame):
+        """识别 Arcanist 页 `While you were away` 挂机收益弹窗（看 Tap to dismiss 文本）。"""
+        if frame is None:
+            return False
+        sx, sy = self._viewport.frame_scale(frame.shape[:2])
+        box = [int(round(ARCANIST_AWAY_POPUP_BOX[0] * sx)),
+               int(round(ARCANIST_AWAY_POPUP_BOX[1] * sy)),
+               max(1, int(round(ARCANIST_AWAY_POPUP_BOX[2] * sx))),
+               max(1, int(round(ARCANIST_AWAY_POPUP_BOX[3] * sy)))]
+        crop, _, _ = crop_region(frame, box)
+        if crop is None:
+            return False
+        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        big = cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        raw = self._rapid_ocr_rec(big, resize=2)
+        return "dismiss" in " ".join(raw.lower().split())
 
     def read_essence_battle(self, frame):
         """识别 Essence 子页战斗状态，返回 (状态, 剩余血量比例或 None, OCR 原文)。
