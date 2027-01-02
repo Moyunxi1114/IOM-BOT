@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import threading
 import time
+import traceback
 from datetime import datetime
 
 from ... import card_compendium as cc
+from ... import diag
 from ...card_combine import (
     ACTION_COMBINE, ACTION_IGNITE, category_layout, match_detail_title,
 )
@@ -117,9 +119,22 @@ class CompendiumToolMixin:
             # 手动核对允许在暂停态执行：核对期间临时放行设备点击，结束恢复暂停
             self._resume_flag.set()
         try:
-            self._run_compendium_check(req)
+            self._run_traced("card_compendium", self._run_compendium_check, req,
+                             branch="tool")
         except Exception as exc:
-            self._log("卡牌图鉴实机核对异常：%s" % exc)
+            tb_text = traceback.format_exc()
+            shot = ""
+            try:
+                shot = self.save_scene(
+                    "card_compendium_error",
+                    detail={"error": "%s: %s" % (type(exc).__name__, exc),
+                            "traceback": tb_text})
+            except Exception:
+                shot = ""
+            finally:
+                diag.clear_traces()
+            self._log("卡牌图鉴实机核对异常：%s%s"
+                      % (exc, diag.shot_suffix(shot)))
         finally:
             with self._compendium_req_lock:
                 self._compendium_active = False

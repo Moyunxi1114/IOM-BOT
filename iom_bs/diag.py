@@ -1,9 +1,14 @@
 # -*- coding: utf-8 -*-
-"""诊断留痕（AI 排障）：统一现场三件套与动作/日志环形缓存。
+"""诊断留痕（AI 排障）：模块级内存黑匣子 + 异常现场落盘。
 
 设计口径：只有「对不上脚本预期」的失败才留痕；正常完成/冷却/业务跳过不写。
-- 现场三件套写在 logs\\card-shots\\YYYY-MM-DD\\：<HHMMSS>_<seq>_<slug>.jpg
-  + 同名 .json（现场上下文）+ 有 marks 时同名 _draw.jpg（框+编号，编号对应 JSON）；
+- 模块开始时 begin_trace()，运行中用 trace_event()/trace_frame() 记阶段、页面校验和关键帧；
+  正常结束 end_trace() 直接丢弃，不写盘；
+- 异常/失败时 save_shot(force=True) 自动把当前 trace 和关键帧并入现场：
+  logs\\card-shots\\YYYY-MM-DD\\<HHMMSS>_<seq>_<slug>.jpg
+  + 同名 .json（detail/state/trace + 兼容 actions/recent_logs）
+  + 有 marks 时同名 _draw.jpg + 关键帧 <stem>_tNN.jpg；
+  截不到图时只写 JSON（write_bare_scene）。
 - 动作环形缓存由 device.py 记录（最近 40 条），日志最近 60 行取 LogBus 独立缓存。
 """
 from __future__ import annotations
@@ -21,12 +26,19 @@ from .config import LOGS_DIR
 
 ACTION_MAX = 40
 LOG_RECENT_MAX = 60
+TRACE_EVENT_MAX = 500
+TRACE_FRAME_MAX = 8
+TRACE_JPEG_QUALITY = 78
+_TRACE_ABORT_TTL = 10.0
 _RUN_LOG_RE = re.compile(r"^run-\d{8}\.log$")
 _BASE_W, _BASE_H = 1080.0, 1920.0
 
 _lock = threading.Lock()
 _actions: deque = deque(maxlen=ACTION_MAX)
 _logbus = None
+_traces: list = []
+_last_aborted = None
+_last_aborted_at = 0.0
 
 
 # ---------------------------------------------------------------- 环形缓存 / 上下文
@@ -54,6 +66,14 @@ def record_action(act, *args, **kwargs) -> None:
                 rec[key] = jsonable(value)
         with _lock:
             _actions.append(rec)
+            if _traces:
+                tr = _traces[-1]["tr"]
+                tr["events_total"] += 1
+                ev = {"t": rec["t"], "type": "action", "act": rec["act"]}
+                for key, value in rec.items():
+                    if key not in ("t", "act"):
+                        ev[key] = value
+                tr["events"].append(ev)
     except Exception:
         pass
 
@@ -97,6 +117,163 @@ def recent_logs(n: int = LOG_RECENT_MAX) -> list:
     return _read_log_tail()[-max(1, int(n)):]
 
 
+# ---------------------------------------------------------------- 模块级内存 trace
+
+def _trace_active_locked():
+    if _traces:
+        return _traces[-1]["tr"]
+    if (_last_aborted is not None
+            and time.time() - _last_aborted_at <= _TRACE_ABORT_TTL):
+        return _last_aborted
+    return None
+
+
+def begin_trace(module, **meta) -> object:
+    """开始一个模块的黑匣子：只在内存里记录，正常结束丢弃。"""
+    global _last_aborted, _last_aborted_at
+    token = object()
+    tr = {
+        "_token": token,
+        "module": str(module or "module"),
+        "started": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "ended": "",
+        "aborted": False,
+        "meta": jsonable(meta) if meta else {},
+        "events": deque(maxlen=TRACE_EVENT_MAX),
+        "events_total": 0,
+        "frames": deque(maxlen=TRACE_FRAME_MAX),
+        "frame_seq": 0,
+    }
+    with _lock:
+        _last_aborted = None
+        _last_aborted_at = 0.0
+        _traces.append({"_token": token, "tr": tr})
+    fields = {"module": tr["module"]}
+    fields.update(jsonable(meta) if meta else {})
+    trace_event("module_start", **fields)
+    return token
+
+
+def end_trace(token=None, aborted=False) -> None:
+    """结束模块 trace：正常结束直接丢弃；aborted=True 暂留最近一份供异常现场使用。"""
+    global _last_aborted, _last_aborted_at
+    with _lock:
+        idx = None
+        if token is None:
+            idx = len(_traces) - 1
+        else:
+            for i in range(len(_traces) - 1, -1, -1):
+                if _traces[i].get("_token") is token:
+                    idx = i
+                    break
+        if idx is None or idx < 0 or idx >= len(_traces):
+            return
+        item = _traces.pop(idx)
+        if aborted:
+            tr = item["tr"]
+            tr["aborted"] = True
+            tr["ended"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            _last_aborted = tr
+            _last_aborted_at = time.time()
+
+
+def clear_traces() -> None:
+    """清空活动 trace 和暂留的异常 trace（停止/收尾兜底）。"""
+    global _last_aborted, _last_aborted_at
+    with _lock:
+        _traces.clear()
+        _last_aborted = None
+        _last_aborted_at = 0.0
+
+
+def trace_event(kind, **fields) -> None:
+    """给当前模块 trace 追加一条语义事件（阶段、页面校验、读数等）。"""
+    try:
+        with _lock:
+            if not _traces:
+                return
+            tr = _traces[-1]["tr"]
+            tr["events_total"] += 1
+            rec = {"t": _clock_ms(), "type": str(kind)}
+            for key, value in fields.items():
+                if value is not None:
+                    rec[str(key)] = jsonable(value)
+            tr["events"].append(rec)
+    except Exception:
+        pass
+
+
+def trace_frame(frame, note="") -> str:
+    """把关键画面压成 JPEG 暂存内存环形队列，返回帧编号（如 t01；失败返回空串）。"""
+    if frame is None or getattr(frame, "size", 0) == 0:
+        return ""
+    try:
+        import cv2
+        ok, buf = cv2.imencode(".jpg", frame,
+                               [cv2.IMWRITE_JPEG_QUALITY, TRACE_JPEG_QUALITY])
+        if not ok:
+            return ""
+        data = buf.tobytes()
+    except Exception:
+        return ""
+    try:
+        with _lock:
+            if not _traces:
+                return ""
+            tr = _traces[-1]["tr"]
+            tr["frame_seq"] += 1
+            fid = "t%02d" % tr["frame_seq"]
+            tr["frames"].append({
+                "id": fid,
+                "t": _clock_ms(),
+                "note": str(note or ""),
+                "data": data,
+            })
+            return fid
+    except Exception:
+        return ""
+
+
+def trace_snapshot(write_dir=None, stem="", day="") -> dict | None:
+    """复制当前 trace（或刚异常结束的 trace）供现场 JSON 使用。
+
+    传入 write_dir/stem/day 时把内存里的关键帧写成 `<stem>_tNN.jpg`，
+    帧信息里带相对路径 `日期/文件名`；无 trace 返回 None。
+    """
+    with _lock:
+        tr = _trace_active_locked()
+        if tr is None:
+            return None
+        events = [dict(ev) for ev in tr["events"]]
+        total = int(tr["events_total"])
+        raw_frames = [dict(fr) for fr in tr["frames"]]
+        out = {
+            "module": tr["module"],
+            "started": tr["started"],
+            "ended": tr["ended"],
+            "aborted": bool(tr["aborted"]),
+            "meta": tr["meta"],
+            "events_total": total,
+            "events_dropped": max(0, total - len(events)),
+            "events": events,
+            "frames": [],
+        }
+    for fr in raw_frames:
+        entry = {"id": fr["id"], "t": fr["t"], "note": fr["note"]}
+        data = fr.get("data")
+        if write_dir and stem and data:
+            try:
+                fn = "%s_%s.jpg" % (stem, fr["id"])
+                os.makedirs(write_dir, exist_ok=True)
+                with open(os.path.join(write_dir, fn), "wb") as fp:
+                    fp.write(data)
+                entry["file"] = ("%s/%s" % (day, fn)) if day else fn
+            except Exception:
+                pass
+        out["frames"].append(entry)
+    return out
+
+
 def jsonable(value):
     """把 numpy 标量/元组/异常对象等转成可 JSON 序列化的值。"""
     if value is None or isinstance(value, (bool, int, str)):
@@ -115,7 +292,8 @@ def jsonable(value):
     return str(value)
 
 
-def build_scene(label, *, frame=None, image="", detail=None, ctx=None, marks=None):
+def build_scene(label, *, frame=None, image="", detail=None, ctx=None, marks=None,
+                trace=None):
     """组装一份现场 JSON（不含落盘）。"""
     fh = {}
     try:
@@ -133,6 +311,7 @@ def build_scene(label, *, frame=None, image="", detail=None, ctx=None, marks=Non
         "detail": jsonable(detail) if detail else {},
         "state": jsonable(ctx) if ctx else {},
         "marks": jsonable(marks) if marks else [],
+        "trace": jsonable(trace) if trace else {},
         "actions": recent_actions(),
         "recent_logs": recent_logs(),
     }
@@ -171,7 +350,9 @@ def write_bare_scene(out_dir: str, label: str, detail=None, ctx=None, marks=None
             if not os.path.exists(os.path.join(day_dir, stem + ".json")):
                 break
             seq += 1
-        scene = build_scene(label, image="", detail=detail, ctx=ctx, marks=marks)
+        scene = build_scene(
+            label, image="", detail=detail, ctx=ctx, marks=marks,
+            trace=trace_snapshot(write_dir=day_dir, stem=stem, day=day))
         dump_json(os.path.join(day_dir, stem + ".json"), scene)
         return "%s/%s.json" % (day, stem)
     except Exception:

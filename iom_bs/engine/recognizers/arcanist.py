@@ -8,7 +8,10 @@ import re
 import cv2
 
 from ...vision import (
-    ARCANIST_AWAY_POPUP_BOX, ESSENCE_NAMES, ESSENCE_SATCHEL_CELLS,
+    ARCANIST_AWAY_POPUP_BOX, ARCANIST_MENU_BTN_BOX,
+    ARCANIST_PAGE_ORANGE_MIN, ARCANIST_PAGE_RED_MIN,
+    ARCANIST_SATCHEL_BTN_BOX, ARCANIST_SATCHEL_OPEN_MAX_RED,
+    ESSENCE_NAMES, ESSENCE_SATCHEL_CELLS,
     crop_region, template_at_scale,
 )
 from .base import (
@@ -19,6 +22,48 @@ from .base import (
 
 
 class ArcanistRecognizer(RecognizerBase):
+    def _orange_ratio(self, frame, box):
+        """框里橙底按钮（Satchel 未选中/选中）的像素占比。"""
+        x1, y1, x2, y2 = self._viewport.xyxy(box, frame.shape[:2])
+        patch = frame[y1:y2, x1:x2]
+        if patch.size == 0:
+            return 0.0
+        b = patch[:, :, 0].astype(int)
+        g = patch[:, :, 1].astype(int)
+        r = patch[:, :, 2].astype(int)
+        orange = (r > 110) & (r > g + 25) & (g < 145) & (b < 115)
+        return float(orange.mean())
+
+    def arcanist_page_info(self, frame):
+        """Arcanist 页面校验指标：顶部红按钮 + Satchel 按钮颜色。"""
+        if frame is None or not getattr(frame, "size", 0):
+            return {"is_page": False, "satchel_open": False,
+                    "menu_red": 0.0, "satchel_orange": 0.0, "satchel_red": 0.0}
+        try:
+            menu_red = float(self.red_ratio(frame, ARCANIST_MENU_BTN_BOX))
+            sat_orange = float(self._orange_ratio(frame, ARCANIST_SATCHEL_BTN_BOX))
+            sat_red = float(self.red_ratio(frame, ARCANIST_SATCHEL_BTN_BOX))
+        except Exception:
+            return {"is_page": False, "satchel_open": False,
+                    "menu_red": 0.0, "satchel_orange": 0.0, "satchel_red": 0.0}
+        is_page = (menu_red >= ARCANIST_PAGE_RED_MIN
+                   and sat_orange >= ARCANIST_PAGE_ORANGE_MIN)
+        return {
+            "is_page": bool(is_page),
+            "satchel_open": bool(is_page and sat_red < ARCANIST_SATCHEL_OPEN_MAX_RED),
+            "menu_red": round(menu_red, 3),
+            "satchel_orange": round(sat_orange, 3),
+            "satchel_red": round(sat_red, 3),
+        }
+
+    def arcanist_page_visible(self, frame):
+        """当前帧是否为 Arcanist 主页面（含任意子页），避免误点落在菜单/主界面。"""
+        return bool(self.arcanist_page_info(frame).get("is_page"))
+
+    def arcanist_satchel_open(self, frame):
+        """当前帧是否已打开 Satchel 资源弹层（Arcanist 页且 Satchel 按钮处于选中态）。"""
+        return bool(self.arcanist_page_info(frame).get("satchel_open"))
+
     @staticmethod
     def _parse_essence_count(text):
         """把 `1049` / `15.5k` 这类计数转成可比较的数值；解析失败返回 None。"""

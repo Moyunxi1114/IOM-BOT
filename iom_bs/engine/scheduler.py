@@ -343,6 +343,22 @@ class Engine(
         except Exception:
             pass
 
+    def _run_traced(self, module, fn, *args, branch="", **kwargs):
+        """给子模块套内存黑匣子：正常结束丢弃；未捕获异常保留 trace 供现场落盘。"""
+        token = diag.begin_trace(
+            module, branch=branch,
+            phase=self._state.get("phase") or "",
+            round_no=self._state.get("rounds_completed"))
+        try:
+            result = fn(*args, **kwargs)
+        except Exception as exc:
+            diag.trace_event("exception", error="%s: %s"
+                             % (type(exc).__name__, exc))
+            diag.end_trace(token, aborted=True)
+            raise
+        diag.end_trace(token)
+        return result
+
     def diag_context(self) -> dict:
         """现场 JSON 用的当前状态快照（只读小标量，失败返回已取到的部分）。"""
         ctx = {}
@@ -1010,10 +1026,14 @@ class Engine(
     def _run_gap_tool(self, deadline, pause_base, yield_fn=None):
         remaining = self._gap_remaining(deadline, pause_base)
         if self._relics_pending() and remaining >= RELICS_MIN_ROUND_REMAIN:
-            return self._run_relics_gap_tool(deadline, pause_base, yield_fn)
+            return self._run_traced(
+                "relics", self._run_relics_gap_tool,
+                deadline, pause_base, yield_fn, branch="gap")
         if (self._rebirth_pending()
                 and remaining >= REBIRTH_MIN_ROUND_REMAIN):
-            return self._run_rebirth_gap_tool(deadline, pause_base, yield_fn)
+            return self._run_traced(
+                "rebirth", self._run_rebirth_gap_tool,
+                deadline, pause_base, yield_fn, branch="gap")
         return "skipped"
 
     def _gap_wait(self, seconds):
@@ -1643,6 +1663,8 @@ class Engine(
                                    detail={"error": err, "traceback": tb_text})
         except Exception:
             shot = ""
+        finally:
+            diag.clear_traces()
         self._cur_name = None
         self._clear_gap(phase="error", last_error=err or "未知异常",
                         round_display=None, round_pending=False,
@@ -1767,6 +1789,15 @@ class Engine(
 
     def _execute_item_once(self, name, frame, templates, last_run, done,
                            profile=None, in_gap=False):
+        """给单项脚本执行套模块 trace 后交给原流程。"""
+        return self._run_traced(
+            name, self._execute_item_once_body,
+            name, frame, templates, last_run, done,
+            profile=profile, in_gap=in_gap,
+            branch="gap" if in_gap else "main")
+
+    def _execute_item_once_body(self, name, frame, templates, last_run, done,
+                                profile=None, in_gap=False):
         """执行某一项一趟，返回结构化状态供主流程和间隔调度复用。"""
         context, early_result = self._action_preconditions(
             name, templates, last_run, profile)
@@ -1811,6 +1842,7 @@ class Engine(
         return self._run_sequence_action(name, item, templates, frame, hit, done)
 
     def _finish(self):
+        diag.clear_traces()
         self._state.finish()
         self._cur_name = None
         self._log("识别引擎已停止")
