@@ -1520,6 +1520,11 @@ class Engine(
                     return not self._stop_flag.is_set()
                 continue
             return False
+        # 没有执行间隔：Card 10/10 排队的核对在本轮结束时执行
+        if self._compendium_pending():
+            self._maybe_run_pending_compendium()
+            if self._compendium_exit_requested:
+                return False
         self._state_update(rounds_completed=state.rounds,
                            round_display=state.rounds + 1,
                            round_pending=False)
@@ -1665,7 +1670,7 @@ class Engine(
         try:
             self._begin_main_round(round_state)
             while not self._stop_flag.is_set():
-                if self._maybe_run_pending_compendium():
+                if self._maybe_run_pending_compendium(include_card=False):
                     if self._compendium_exit_requested:
                         break
                     continue

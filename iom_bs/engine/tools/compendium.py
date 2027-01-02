@@ -82,17 +82,28 @@ class CompendiumToolMixin:
         with self._compendium_req_lock:
             return self._compendium_request is not None
 
-    def _compendium_pending(self):
+    def _compendium_pending(self, include_card=True):
         with self._compendium_req_lock:
-            return self._compendium_request is not None
+            req = self._compendium_request
+        if req is None:
+            return False
+        if not include_card and req.get("trigger") == "card_10of10":
+            return False
+        return True
 
     def _compendium_cancelled(self):
         return bool(self._stop_flag.is_set() or self._compendium_cancel.is_set())
 
-    def _maybe_run_pending_compendium(self):
-        """在安全切点消费核对请求；返回是否执行了一次核对。"""
+    def _maybe_run_pending_compendium(self, include_card=True):
+        """在安全切点消费核对请求；返回是否执行了一次核对。
+
+        include_card=False 用于主循环：Card 10/10 请求不在主流程中途执行，
+        留到本轮结束进入空档时再跑；手动/首次/控制通道请求仍立即执行。
+        """
         with self._compendium_req_lock:
             if self._compendium_request is None:
+                return False
+            if not include_card and self._compendium_request.get("trigger") == "card_10of10":
                 return False
             req = self._compendium_request
             self._compendium_request = None
@@ -140,7 +151,7 @@ class CompendiumToolMixin:
             return False
         queued = self.request_compendium_check(mode="auto", trigger="card_10of10")
         if queued:
-            self._log("%s 识别到 %d 张 10/10 卡牌（%s），已请求卡牌图鉴核对"
+            self._log("%s 识别到 %d 张 10/10 卡牌（%s），已排队卡牌图鉴核对（本轮结束后执行）"
                       % (source_name, len(hits), "、".join(hits)))
         else:
             self._log("%s 识别到 10/10 卡牌（%s），卡牌图鉴核对已在排队或进行中，本次不重复请求"
